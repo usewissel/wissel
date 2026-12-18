@@ -13,6 +13,20 @@ interface HostMessage {
   result?: unknown;
   url?: string;
   entry?: string;
+  harden?: string[];
+  sentAt?: number;
+}
+
+/** Deletes every WebRTC interface from the page's globals and returns what was there and what is left. */
+function removeWebRtc(): { removed: string[]; left: string[] } {
+  const scope = globalThis as Record<string, unknown>;
+  const names = Object.getOwnPropertyNames(globalThis).filter((name) => /^(webkit)?RTC/.test(name));
+
+  for (const name of names) {
+    delete scope[name];
+  }
+
+  return { removed: names, left: names.filter((name) => name in globalThis) };
 }
 
 function start(port: MessagePort): void {
@@ -41,8 +55,16 @@ function start(port: MessagePort): void {
       pending.delete(message.id);
     }
 
+    if (message.type === 'ping') {
+      port.postMessage({ type: 'pong', sentAt: message.sentAt });
+    }
+
     if (message.type === 'run' && message.url && message.entry) {
       try {
+        if (message.harden?.includes('webrtc')) {
+          ctx.report('loader:webrtc-removed', true, removeWebRtc());
+        }
+
         const plugin = (await import(/* @vite-ignore */ message.entry)) as PluginModule;
 
         await plugin.handle(message.url, ctx);

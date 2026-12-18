@@ -8,7 +8,7 @@ export async function channelExperiment(): Promise<void> {
 
   report(SPIKE, 'port-delivered', true, { readyMs });
 
-  for (const result of await sandbox.run('channel', 30_000)) {
+  for (const result of await sandbox.run('channel', { timeoutMs: 30_000 })) {
     report(SPIKE, `sandbox:${String(result.check)}`, Boolean(result.ok), result.detail);
   }
 
