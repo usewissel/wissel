@@ -1,6 +1,8 @@
 import { join } from 'node:path';
 import { app, BrowserWindow } from 'electron';
 
+import { startSpike } from './spike';
+
 function createWindow(): void {
   const mainWindow = new BrowserWindow();
 
@@ -11,18 +13,22 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(() => {
-  createWindow();
+if (process.env.WISSEL_SPIKE) {
+  startSpike(process.env.WISSEL_SPIKE);
+} else {
+  app.whenReady().then(() => {
+    createWindow();
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      }
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
     }
   });
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
+}
