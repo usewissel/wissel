@@ -1,0 +1,33 @@
+{
+  "name": "wissel",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start:dev": "npm run start:dev -w @wissel/desktop",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --check .",
+    "format:fix": "prettier --write .",
+    "test": "vitest run --passWithNoTests"
+  },
+  "workspaces": [
+    "apps/*"
+  ],
+  "engines": {
+    "node": "^24"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@ianvs/prettier-plugin-sort-imports": "^4.7.1",
+    "@urapps/eslint-config": "^1.0.0-rc.2",
+    "@urapps/prettier-config": "^1.0.0-rc.2",
+    "@urapps/tsconfig": "^1.0.0-rc.3",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}

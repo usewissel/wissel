@@ -1,0 +1,28 @@
+# dependencies
+node_modules
+
+# builds
+out
+dist
+
+# testing
+coverage
+
+# OS
+.DS_Store
+
+# Logs
+*.log
+
+# IDEs and editors
+/.idea
+
+# IDE - VSCode
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# Temp
+.tmp
