@@ -1,8 +1,8 @@
 import * as z from 'zod';
 
-import { EVERY_SITE, SITE_PATTERN, sitesAllow } from '../sites.js';
+import { EVERY_SITE, SITE_PATTERN, sitesAllow } from '../../rules/sites.js';
+import { addRepeatIssues, httpsUrlSchema, relativePathSchema } from '../common.js';
 
-import { addRepeatIssues, httpsUrlSchema, relativePathSchema } from './common.js';
 import { localeTagSchema, textRefSchema } from './locale.js';
 import { settingsSchema } from './settings.js';
 

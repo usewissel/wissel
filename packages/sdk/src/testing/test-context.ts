@@ -1,23 +1,23 @@
 import * as z from 'zod';
 
-import { toHttpResponse } from '../http-response.js';
-import type { HttpResponse } from '../http-response.js';
-import type { ChooseRequest, Context, SettingsOf } from '../plugin.js';
+import { toHttpResponse } from '../plugin/http-response.js';
+import type { HttpResponse } from '../plugin/http-response.js';
+import type { ChooseRequest, Context, SettingsOf } from '../plugin/plugin.js';
+import { sitesAllow } from '../rules/sites.js';
 import { relativePathSchema } from '../schemas/common.js';
-import { downloadRequestSchema, itemKeySchema } from '../schemas/downloads.js';
-import type { DownloadRequest } from '../schemas/downloads.js';
-import { httpRequestSchema, httpResponseSchema } from '../schemas/http.js';
-import type { HttpRequest } from '../schemas/http.js';
-import { manifestSchema } from '../schemas/manifest.js';
-import type { Manifest, ManifestInput } from '../schemas/manifest.js';
-import { progressSchema } from '../schemas/progress.js';
-import type { Progress } from '../schemas/progress.js';
-import type { SettingsValues } from '../schemas/settings.js';
-import { jsonValueSchema, storageKeySchema } from '../schemas/storage.js';
-import type { JsonValue } from '../schemas/storage.js';
-import { chooseRequestSchema } from '../schemas/ui.js';
-import type { ChoiceOption, ChooseRequestData } from '../schemas/ui.js';
-import { sitesAllow } from '../sites.js';
+import { downloadRequestSchema, itemKeySchema } from '../schemas/context/downloads.js';
+import type { DownloadRequest } from '../schemas/context/downloads.js';
+import { httpRequestSchema, httpResponseSchema } from '../schemas/context/http.js';
+import type { HttpRequest } from '../schemas/context/http.js';
+import { progressSchema } from '../schemas/context/progress.js';
+import type { Progress } from '../schemas/context/progress.js';
+import { jsonValueSchema, storageKeySchema } from '../schemas/context/storage.js';
+import type { JsonValue } from '../schemas/context/storage.js';
+import { chooseRequestSchema } from '../schemas/context/ui.js';
+import type { ChoiceOption, ChooseRequestData } from '../schemas/context/ui.js';
+import { manifestSchema } from '../schemas/manifest/manifest.js';
+import type { Manifest, ManifestInput } from '../schemas/manifest/manifest.js';
+import type { SettingsValues } from '../schemas/manifest/settings.js';
 
 const fileWriteSchema = z.strictObject({ path: relativePathSchema, content: z.string() });
 

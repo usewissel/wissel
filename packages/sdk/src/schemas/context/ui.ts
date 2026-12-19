@@ -1,6 +1,6 @@
 import * as z from 'zod';
 
-import { addRepeatIssues, httpUrlSchema } from './common.js';
+import { addRepeatIssues, httpUrlSchema } from '../common.js';
 
 /**
  * A variant offered in the picker. Its id is unique among the options and names the same variant from one link to

@@ -1,6 +1,6 @@
 import * as z from 'zod';
 
-import { addRepeatIssues, httpUrlSchema } from './common.js';
+import { addRepeatIssues, httpUrlSchema } from '../common.js';
 
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const LOWER_CASE_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9a-z-]+$/;

@@ -1,6 +1,7 @@
 import * as z from 'zod';
 
-import { addRepeatIssues } from './common.js';
+import { addRepeatIssues } from '../common.js';
+
 import { textRefSchema } from './locale.js';
 
 const settingKeySchema = z.string().regex(/^[a-z][a-zA-Z0-9]*$/);

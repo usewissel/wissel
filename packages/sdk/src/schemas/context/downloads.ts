@@ -1,6 +1,7 @@
 import * as z from 'zod';
 
-import { httpUrlSchema, relativePathSchema } from './common.js';
+import { httpUrlSchema, relativePathSchema } from '../common.js';
+
 import { headersSchema } from './http.js';
 
 /** The plugin's own identifier for what it downloads, such as the id the source gives it. */

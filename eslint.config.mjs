@@ -23,12 +23,7 @@ export default defineConfig(
   },
   {
     files: ['packages/sdk/src/**'],
-    ignores: [
-      'packages/sdk/src/schemas.ts',
-      'packages/sdk/src/schemas/**',
-      'packages/sdk/src/testing/**',
-      'packages/sdk/src/**/*.test.ts',
-    ],
+    ignores: ['packages/sdk/src/schemas/**', 'packages/sdk/src/testing/**', 'packages/sdk/src/**/*.test.ts'],
     rules: {
       'no-restricted-imports': [
         'error',

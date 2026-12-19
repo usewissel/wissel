@@ -1,10 +1,11 @@
+import type { DownloadRequest } from '../schemas/context/downloads.js';
+import type { HttpRequest } from '../schemas/context/http.js';
+import type { Progress } from '../schemas/context/progress.js';
+import type { JsonValue } from '../schemas/context/storage.js';
+import type { ChoiceOption, ChooseRequestData } from '../schemas/context/ui.js';
+import type { SettingsValues } from '../schemas/manifest/settings.js';
+
 import type { HttpResponse } from './http-response.js';
-import type { DownloadRequest } from './schemas/downloads.js';
-import type { HttpRequest } from './schemas/http.js';
-import type { Progress } from './schemas/progress.js';
-import type { SettingsValues } from './schemas/settings.js';
-import type { JsonValue } from './schemas/storage.js';
-import type { ChoiceOption, ChooseRequestData } from './schemas/ui.js';
 
 type SettingValue = SettingsValues[string];
 

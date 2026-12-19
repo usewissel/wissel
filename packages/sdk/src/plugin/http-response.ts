@@ -1,4 +1,4 @@
-import type { HttpResponseData } from './schemas/http.js';
+import type { HttpResponseData } from '../schemas/context/http.js';
 
 /** A response to a request made through `ctx.http`: its data, with ways to read the body. */
 export interface HttpResponse extends HttpResponseData {

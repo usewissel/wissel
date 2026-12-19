@@ -20,8 +20,8 @@
       "default": "./dist/index.js"
     },
     "./schemas": {
-      "types": "./dist/schemas.d.ts",
-      "default": "./dist/schemas.js"
+      "types": "./dist/schemas/index.d.ts",
+      "default": "./dist/schemas/index.js"
     },
     "./testing": {
       "types": "./dist/testing/index.d.ts",

@@ -1,10 +1,11 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
+import type { JsonValue } from '../schemas/context/storage.js';
+import type { SettingsValues } from '../schemas/manifest/settings.js';
+
 import type { HttpResponse } from './http-response.js';
 import { definePlugin } from './plugin.js';
 import type { Context, Plugin } from './plugin.js';
-import type { SettingsValues } from './schemas/settings.js';
-import type { JsonValue } from './schemas/storage.js';
 
 const handle = () => Promise.resolve();
 

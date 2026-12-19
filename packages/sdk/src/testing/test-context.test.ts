@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { safeFileName } from '../paths.js';
-import { definePlugin } from '../plugin.js';
-import type { ManifestInput } from '../schemas/manifest.js';
+import { definePlugin } from '../plugin/plugin.js';
+import { safeFileName } from '../rules/paths.js';
+import type { ManifestInput } from '../schemas/manifest/manifest.js';
 
 import { createTestContext } from './test-context.js';
 
