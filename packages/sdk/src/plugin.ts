@@ -9,7 +9,7 @@ import type { ChoiceOption, ChooseRequestData } from './schemas/ui.js';
 type SettingValue = SettingsValues[string];
 
 /** What the type of a plugin's settings values keeps to: every key holds a value a setting can have. */
-type SettingsOf<S> = Record<keyof S, SettingValue>;
+export type SettingsOf<S> = Record<keyof S, SettingValue>;
 
 /** What a plugin asks the user to choose from. Its options may carry fields of the plugin's own beside the shown ones. */
 export type ChooseRequest<O extends ChoiceOption = ChoiceOption> = Omit<ChooseRequestData, 'options'> & {

@@ -1,0 +1,250 @@
+import { describe, expect, it } from 'vitest';
+
+import { safeFileName } from '../paths.js';
+import { definePlugin } from '../plugin.js';
+import type { ManifestInput } from '../schemas/manifest.js';
+
+import { createTestContext } from './test-context.js';
+
+const manifest: ManifestInput = {
+  id: 'example.archive',
+  version: '1.0.0',
+  apiVersion: '^0.1.0',
+  main: 'plugin.js',
+  icon: 'icon.png',
+  locales: 'locales',
+  defaultLocale: 'en',
+  name: '%name%',
+  description: '%description%',
+  matches: ['https://archive.org/details/*'],
+  permissions: { sites: ['archive.org', '*.archive.org'] },
+  settings: [
+    {
+      key: 'quality',
+      type: 'choice',
+      label: '%settings.quality%',
+      options: [
+        { value: 'best', label: '%settings.quality.best%' },
+        { value: 'audio', label: '%settings.quality.audio%' },
+      ],
+      default: 'best',
+    },
+    { key: 'metadata', type: 'toggle', label: '%settings.metadata%', default: true },
+  ],
+};
+
+type Settings = { quality: 'best' | 'audio'; metadata: boolean };
+
+const plugin = definePlugin<Settings>({
+  async handle(url, ctx) {
+    const id = new URL(url).pathname.split('/').at(-1) ?? '';
+    const settings = await ctx.settings.get();
+    const page = await ctx.http.get(`https://archive.org/metadata/${id}`, { headers: { Accept: 'application/json' } });
+    const metadata = page.json() as { title: string; files: { name: string; format: string }[] };
+
+    ctx.progress({ fraction: 0.5 });
+
+    const options = metadata.files.map((file) => ({
+      id: file.format,
+      label: file.format,
+      streams: [{ url: `https://ia800.us.archive.org/${id}/${file.name}` }],
+    }));
+    const choice = await ctx.ui.choose({ title: metadata.title, options });
+
+    if (choice === null) {
+      return;
+    }
+
+    await ctx.downloads.enqueue({ streams: choice.streams, path: safeFileName(metadata.title, '.mp4'), key: id });
+
+    if (settings.metadata) {
+      await ctx.files.write(safeFileName(metadata.title, '.json'), JSON.stringify(metadata));
+    }
+
+    await ctx.storage.set('offered', [id]);
+  },
+});
+
+const metadata = {
+  title: 'A film: the cut',
+  files: [
+    { name: 'film.mp4', format: 'MPEG4' },
+    { name: 'film.ogv', format: 'Ogg Video' },
+  ],
+};
+
+describe('createTestContext', () => {
+  it('runs a plugin through a link and records what it did', async () => {
+    const test = createTestContext<Settings>({
+      manifest,
+      http: () => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(metadata) }),
+      choose: (request) => request.options[0]?.id ?? null,
+    });
+
+    await plugin.handle('https://archive.org/details/film', test.ctx);
+
+    expect(test.requests).toEqual([
+      { url: 'https://archive.org/metadata/film', headers: { Accept: 'application/json' } },
+    ]);
+    expect(test.progress).toEqual([{ fraction: 0.5 }]);
+    expect(test.choices).toEqual([
+      {
+        title: 'A film: the cut',
+        options: [
+          { id: 'MPEG4', label: 'MPEG4' },
+          { id: 'Ogg Video', label: 'Ogg Video' },
+        ],
+      },
+    ]);
+    expect(test.downloads).toEqual([
+      {
+        streams: [{ url: 'https://ia800.us.archive.org/film/film.mp4' }],
+        path: 'A film_ the cut.mp4',
+        key: 'film',
+      },
+    ]);
+    expect(test.files).toEqual(new Map([['A film_ the cut.json', JSON.stringify(metadata)]]));
+    expect(test.storage).toEqual(new Map([['offered', ['film']]]));
+  });
+
+  it('gives the settings the manifest declares, with the values a test sets over them', async () => {
+    const test = createTestContext<Settings>({ manifest, settings: { metadata: false } });
+
+    await expect(test.ctx.settings.get()).resolves.toEqual({ quality: 'best', metadata: false });
+  });
+
+  it('stops where the user dismisses the picker', async () => {
+    const test = createTestContext<Settings>({
+      manifest,
+      http: () => ({ body: JSON.stringify(metadata) }),
+      choose: () => null,
+    });
+
+    await plugin.handle('https://archive.org/details/film', test.ctx);
+
+    expect(test.choices).toHaveLength(1);
+    expect(test.downloads).toEqual([]);
+  });
+
+  it('refuses a chosen id that is not one of the options', async () => {
+    const test = createTestContext({ choose: () => 'nope' });
+
+    await expect(test.ctx.ui.choose({ options: [{ id: 'a', label: 'A' }] })).rejects.toThrow(
+      'The test chose nope, which is not one of the options'
+    );
+  });
+
+  it('answers the requests with a response the host could give', async () => {
+    const test = createTestContext({
+      http: () => ({
+        url: 'https://archive.org/details/film?redirected',
+        status: 404,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Set-Cookie': 'session=1' },
+        body: 'Нет такого',
+      }),
+    });
+    const response = await test.ctx.http.request({ url: 'https://archive.org/details/film' });
+
+    expect(response).toMatchObject({
+      url: 'https://archive.org/details/film?redirected',
+      status: 404,
+      headers: { 'content-type': 'text/plain; charset=utf-8' },
+    });
+    expect(response.text()).toBe('Нет такого');
+  });
+
+  it('answers with a 200 and an empty body at the address requested, unless the test says otherwise', async () => {
+    const response = await createTestContext({ http: () => ({}) }).ctx.http.get('https://a.org/x');
+
+    expect(response).toMatchObject({ url: 'https://a.org/x', status: 200, headers: {} });
+    expect(response.text()).toBe('');
+  });
+
+  it('keeps the storage it starts with, and hands out copies of what it holds', async () => {
+    const test = createTestContext({ storage: { offered: ['a'] } });
+    const offered = (await test.ctx.storage.get('offered')) as string[];
+
+    offered.push('b');
+
+    await expect(test.ctx.storage.get('offered')).resolves.toEqual(['a']);
+    await expect(test.ctx.storage.get('missing')).resolves.toBeUndefined();
+
+    await test.ctx.storage.delete('offered');
+
+    await expect(test.ctx.storage.keys()).resolves.toEqual([]);
+  });
+
+  it('tells which of the keys asked about were downloaded', async () => {
+    const test = createTestContext({ downloaded: ['a', 'c'] });
+
+    await expect(test.ctx.downloads.downloaded(['a', 'b', 'c'])).resolves.toEqual(['a', 'c']);
+  });
+
+  it('aborts the signal when the test cancels the call', () => {
+    const test = createTestContext();
+
+    test.abort('cancelled');
+
+    expect(test.ctx.signal.aborted).toBe(true);
+    expect(test.ctx.signal.reason).toBe('cancelled');
+  });
+
+  describe('refuses what the host would refuse', () => {
+    const test = createTestContext({ manifest, http: () => ({}) });
+
+    it('a Cookie header', async () => {
+      await expect(test.ctx.http.get('https://archive.org/', { headers: { Cookie: 'session=1' } })).rejects.toThrow(
+        /^ctx\.http\.request was refused:\n.*Cookie/s
+      );
+    });
+
+    it('a request to a site the plugin does not declare', async () => {
+      await expect(test.ctx.http.get('https://example.com/')).rejects.toThrow(
+        'ctx.http.request was refused: https://example.com/ is not on a site the plugin declares'
+      );
+    });
+
+    it('a download from a site the plugin does not declare', async () => {
+      await expect(
+        test.ctx.downloads.enqueue({ streams: [{ url: 'https://example.com/x.mp4' }], path: 'x.mp4' })
+      ).rejects.toThrow('ctx.downloads.enqueue was refused: https://example.com/x.mp4 is not on a site');
+    });
+
+    it.each(['../../.ssh/id_rsa', '/etc/passwd', '.hidden'])('a file at %j', async (path) => {
+      await expect(test.ctx.files.write(path, 'x')).rejects.toThrow(/^ctx\.files\.write was refused/);
+      await expect(
+        test.ctx.downloads.enqueue({ streams: [{ url: 'https://archive.org/x.mp4' }], path })
+      ).rejects.toThrow(/^ctx\.downloads\.enqueue was refused/);
+    });
+
+    it('a value of storage that is not JSON', async () => {
+      await expect(test.ctx.storage.set('when', new Date(0) as never)).rejects.toThrow(
+        /^ctx\.storage\.set was refused/
+      );
+    });
+
+    it('progress out of range, by throwing where the host would drop it', () => {
+      expect(() => test.ctx.progress({ fraction: 2 })).toThrow(/^ctx\.progress was refused/);
+    });
+
+    it('nothing it records', () => {
+      expect(test.requests).toEqual([]);
+      expect(test.downloads).toEqual([]);
+      expect(test.files).toEqual(new Map());
+      expect(test.progress).toEqual([]);
+    });
+  });
+
+  it('says so when a test gives no answer for a request or the picker', async () => {
+    const test = createTestContext();
+
+    await expect(test.ctx.http.get('https://a.org/')).rejects.toThrow('the test context was given no http');
+    await expect(test.ctx.ui.choose({ options: [{ id: 'a', label: 'A' }] })).rejects.toThrow(
+      'the test context was given no choose'
+    );
+  });
+
+  it('refuses a manifest that does not parse', () => {
+    expect(() => createTestContext({ manifest: { ...manifest, id: 'Example' } })).toThrow();
+  });
+});

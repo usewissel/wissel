@@ -36,9 +36,9 @@ export default defineConfig(
           patterns: [
             sdkStandsAlone,
             {
-              regex: '^zod(/|$)|(^|/)schemas(\\.js$|/)',
+              regex: '^zod(/|$)|(^|/)(schemas|testing)(\\.js$|/)',
               allowTypeImports: true,
-              message: 'What a plugin bundles imports zod and the schemas only as types.',
+              message: 'What a plugin bundles imports zod, the schemas and the stand-in context only as types.',
             },
           ],
         },
