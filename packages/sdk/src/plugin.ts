@@ -1,0 +1,104 @@
+import type { HttpResponse } from './http-response.js';
+import type { DownloadRequest } from './schemas/downloads.js';
+import type { HttpRequest } from './schemas/http.js';
+import type { Progress } from './schemas/progress.js';
+import type { SettingsValues } from './schemas/settings.js';
+import type { JsonValue } from './schemas/storage.js';
+import type { ChoiceOption, ChooseRequestData } from './schemas/ui.js';
+
+type SettingValue = SettingsValues[string];
+
+/** What the type of a plugin's settings values keeps to: every key holds a value a setting can have. */
+type SettingsOf<S> = Record<keyof S, SettingValue>;
+
+/** What a plugin asks the user to choose from. Its options may carry fields of the plugin's own beside the shown ones. */
+export type ChooseRequest<O extends ChoiceOption = ChoiceOption> = Omit<ChooseRequestData, 'options'> & {
+  options: readonly O[];
+};
+
+/** Requests in the plugin's session, to the sites it declares. */
+export interface HttpCapability {
+  /** Makes a request; resolves with the response whatever its status, and rejects if the host refuses or fails it. */
+  request(request: HttpRequest): Promise<HttpResponse>;
+
+  /** Makes a `GET` request. */
+  get(url: string, options?: Pick<HttpRequest, 'headers'>): Promise<HttpResponse>;
+}
+
+/** The host's own interface, as far as a plugin may ask for it. */
+export interface UiCapability {
+  /** Shows the picker; resolves with the option the user chose, the very object the plugin passed, or `null`. */
+  choose<O extends ChoiceOption>(request: ChooseRequest<O>): Promise<O | null>;
+}
+
+/** The host's download queue and its history. */
+export interface DownloadsCapability {
+  /** Queues a download and resolves without waiting for it. */
+  enqueue(request: DownloadRequest): Promise<void>;
+
+  /** Resolves with those of `keys` whose downloads finished, whenever they did. */
+  downloaded(keys: readonly string[]): Promise<string[]>;
+}
+
+/** The plugin's download folder. */
+export interface FilesCapability {
+  /** Writes a text file at `path`, relative to the folder. */
+  write(path: string, content: string): Promise<void>;
+}
+
+/** The plugin's own data, kept by the host across runs and updates. */
+export interface StorageCapability {
+  /** Resolves with the value kept under `key`, or `undefined` if there is none. */
+  get(key: string): Promise<JsonValue | undefined>;
+
+  set(key: string, value: JsonValue): Promise<void>;
+
+  delete(key: string): Promise<void>;
+
+  /** Resolves with every key that holds a value. */
+  keys(): Promise<string[]>;
+}
+
+/** The plugin's settings, which the user sets in the form the host draws from its manifest. */
+export interface SettingsCapability<S extends SettingsOf<S> = SettingsValues> {
+  /** Resolves with the current values, defaults filled in. */
+  get(): Promise<Readonly<S>>;
+}
+
+/** What the host hands a plugin when it calls it (`ctx` in the contract). Every capability crosses to the host. */
+export interface Context<S extends SettingsOf<S> = SettingsValues> {
+  /** Aborted when the user cancels the current call or the host stops the plugin; the plugin then stops promptly. */
+  readonly signal: AbortSignal;
+
+  /** Reports how far the current call has got, for the host to show. */
+  progress(progress: Progress): void;
+
+  readonly http: HttpCapability;
+
+  readonly ui: UiCapability;
+
+  readonly downloads: DownloadsCapability;
+
+  readonly files: FilesCapability;
+
+  readonly storage: StorageCapability;
+
+  readonly settings: SettingsCapability<S>;
+}
+
+/** What a plugin's entry point exports by default. */
+export interface Plugin<S extends SettingsOf<S> = SettingsValues> {
+  /** Handles a link the user handed to the plugin. From here the plugin leads (ADR-0004). */
+  handle(url: string, ctx: Context<S>): Promise<void>;
+
+  /**
+   * Answers whether the plugin handles a link its match patterns fit, looking at the link alone. Called only when
+   * the manifest declares `probe`.
+   */
+  probe?(url: string): boolean | Promise<boolean>;
+}
+
+/** Gives a plugin its type, with `ctx` typed in `handle`: `export default definePlugin({ async handle(url, ctx) {} })`. */
+export function definePlugin<S extends SettingsOf<S> = SettingsValues>(plugin: Plugin<S>): Plugin<S> {
+  return plugin;
+}

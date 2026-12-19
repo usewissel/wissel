@@ -1,0 +1,74 @@
+import { describe, expect, expectTypeOf, it } from 'vitest';
+
+import type { HttpResponse } from './http-response.js';
+import { definePlugin } from './plugin.js';
+import type { Context, Plugin } from './plugin.js';
+import type { SettingsValues } from './schemas/settings.js';
+import type { JsonValue } from './schemas/storage.js';
+
+const handle = () => Promise.resolve();
+
+describe('definePlugin', () => {
+  it('returns the plugin it is given', () => {
+    const plugin = { handle };
+
+    expect(definePlugin(plugin)).toBe(plugin);
+  });
+
+  it('types ctx in handle without annotations', () => {
+    definePlugin({
+      async handle(url, ctx) {
+        expectTypeOf(url).toEqualTypeOf<string>();
+        expectTypeOf(ctx).toEqualTypeOf<Context<SettingsValues>>();
+        expectTypeOf(ctx.signal).toEqualTypeOf<AbortSignal>();
+        expectTypeOf(await ctx.http.get(url)).toEqualTypeOf<HttpResponse>();
+        expectTypeOf(await ctx.storage.get('seen')).toEqualTypeOf<JsonValue | undefined>();
+      },
+    });
+  });
+
+  it('types the settings a plugin declares, as a type or as an interface', () => {
+    type Settings = { quality: 'best' | 'audio'; limit: number };
+    interface SettingsInterface {
+      subtitles: boolean;
+    }
+
+    definePlugin<Settings>({
+      async handle(_, ctx) {
+        expectTypeOf(await ctx.settings.get()).toEqualTypeOf<Readonly<Settings>>();
+      },
+    });
+
+    definePlugin<SettingsInterface>({
+      async handle(_, ctx) {
+        expectTypeOf(await ctx.settings.get()).toEqualTypeOf<Readonly<SettingsInterface>>();
+      },
+    });
+
+    // @ts-expect-error A setting holds text, a number or a toggle, never an object.
+    definePlugin<{ folder: { path: string } }>({ handle });
+  });
+
+  it('gives back the option the plugin passed to the picker, with its own fields', () => {
+    definePlugin({
+      async handle(_, ctx) {
+        const options = [{ id: '1080p', label: '1080p', streams: [{ url: 'https://a.org/x.mp4' }] }];
+        const choice = await ctx.ui.choose({ title: 'A film', options });
+
+        expectTypeOf(choice).toEqualTypeOf<(typeof options)[number] | null>();
+      },
+    });
+  });
+
+  it('takes a probe that answers at once or later, and none at all', () => {
+    expectTypeOf<Plugin['probe']>().toEqualTypeOf<((url: string) => boolean | Promise<boolean>) | undefined>();
+
+    definePlugin({ handle, probe: (url) => url.includes('/details/') });
+    definePlugin({ handle, probe: () => Promise.resolve(true) });
+  });
+
+  it('requires handle to be asynchronous', () => {
+    // @ts-expect-error handle returns a promise.
+    definePlugin({ handle: () => undefined });
+  });
+});

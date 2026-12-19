@@ -1,4 +1,18 @@
+export { toHttpResponse } from './http-response.js';
+export type { HttpResponse } from './http-response.js';
 export { safeFileName } from './paths.js';
+export { definePlugin } from './plugin.js';
+export type {
+  ChooseRequest,
+  Context,
+  DownloadsCapability,
+  FilesCapability,
+  HttpCapability,
+  Plugin,
+  SettingsCapability,
+  StorageCapability,
+  UiCapability,
+} from './plugin.js';
 export type { DownloadRequest, Stream } from './schemas/downloads.js';
 export type { HttpHeaders, HttpRequest } from './schemas/http.js';
 export type { LocaleFile } from './schemas/locale.js';

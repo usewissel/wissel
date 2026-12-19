@@ -33,3 +33,6 @@ export const chooseRequestSchema = z.strictObject({
 export const chooseResultSchema = z.strictObject({ id: z.string().min(1) }).nullable();
 
 export type ChoiceOption = z.infer<typeof choiceOptionSchema>;
+
+/** What the host receives when a plugin asks the user to choose: only what the picker shows. */
+export type ChooseRequestData = z.infer<typeof chooseRequestSchema>;
