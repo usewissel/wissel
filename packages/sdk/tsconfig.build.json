@@ -1,0 +1,12 @@
+{
+  /* Visit https://aka.ms/tsconfig to read more about this file */
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // Emit
+    "noEmit": false,
+    "declaration": true,
+    "outDir": "./dist",
+    "rootDir": "./src"
+  },
+  "exclude": ["src/**/*.test.ts"]
+}
