@@ -12,7 +12,8 @@
     "test": "vitest run --passWithNoTests"
   },
   "workspaces": [
-    "apps/*"
+    "apps/*",
+    "packages/*"
   ],
   "engines": {
     "node": "^24"
