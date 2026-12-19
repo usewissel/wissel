@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { httpsUrlSchema, relativePathSchema } from './common.js';
+import { httpsUrlSchema, httpUrlSchema, relativePathSchema } from './common.js';
 
 describe('relativePathSchema', () => {
   it('accepts a path inside the folder', () => {
@@ -45,4 +45,20 @@ describe('httpsUrlSchema', () => {
   ])('refuses %j', (url) => {
     expect(httpsUrlSchema.safeParse(url).success).toBe(false);
   });
+});
+
+describe('httpUrlSchema', () => {
+  it.each(['http://archive.org/details/x', 'https://archive.org/details/x', 'http://127.0.0.1:8080/'])(
+    'accepts %j as it is',
+    (url) => {
+      expect(httpUrlSchema.parse(url)).toBe(url);
+    }
+  );
+
+  it.each(['ftp://archive.org/x', 'file:///etc/passwd', 'data:text/plain,x', 'http:archive.org', 'http://a.org/\nx'])(
+    'refuses %j',
+    (url) => {
+      expect(httpUrlSchema.safeParse(url).success).toBe(false);
+    }
+  );
 });

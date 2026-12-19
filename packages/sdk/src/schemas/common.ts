@@ -17,6 +17,9 @@ export const relativePathSchema = z.string().superRefine((path, ctx) => {
  */
 export const httpsUrlSchema = urlSchema(/^https:\/\/[^\s\\]+$/);
 
+/** An absolute `http` or `https` address, written out in full, as `httpsUrlSchema` requires. */
+export const httpUrlSchema = urlSchema(/^https?:\/\/[^\s\\]+$/);
+
 /** Adds an issue, at the path `path` gives for its index, for every item of `values` that repeats an earlier one. */
 export function addRepeatIssues(
   values: readonly unknown[],
@@ -33,6 +36,6 @@ export function addRepeatIssues(
 function urlSchema(pattern: RegExp) {
   return z
     .string()
-    .regex(pattern)
+    .regex(pattern, { abort: true })
     .refine((url) => !/\p{Cc}/u.test(url) && URL.canParse(url), 'The address is not a valid URL');
 }

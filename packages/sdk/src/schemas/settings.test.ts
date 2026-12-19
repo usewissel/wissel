@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { settingSchema, settingsSchema } from './settings.js';
+import { settingSchema, settingsSchema, settingsValuesSchema } from './settings.js';
 
 const quality = {
   key: 'quality',
@@ -99,5 +99,17 @@ describe('settingsSchema', () => {
     const result = settingsSchema.safeParse([quality, { ...quality, label: '%settings.again%' }]);
 
     expect(result.error?.issues).toMatchObject([{ message: 'Repeats an earlier entry', path: [1, 'key'] }]);
+  });
+});
+
+describe('settingsValuesSchema', () => {
+  it('accepts values by key', () => {
+    const values = { quality: 'best', limit: 10, subtitles: true };
+
+    expect(settingsValuesSchema.parse(values)).toEqual(values);
+  });
+
+  it.each([{ quality: null }, { quality: ['best'] }, { Quality: 'best' }])('refuses %j', (values) => {
+    expect(settingsValuesSchema.safeParse(values).success).toBe(false);
   });
 });

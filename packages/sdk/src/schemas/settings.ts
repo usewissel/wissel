@@ -3,8 +3,10 @@ import * as z from 'zod';
 import { addRepeatIssues } from './common.js';
 import { textRefSchema } from './locale.js';
 
+const settingKeySchema = z.string().regex(/^[a-z][a-zA-Z0-9]*$/);
+
 const fieldShape = {
-  key: z.string().regex(/^[a-z][a-zA-Z0-9]*$/),
+  key: settingKeySchema,
   label: textRefSchema,
   description: textRefSchema.optional(),
 };
@@ -77,4 +79,12 @@ export const settingsSchema = z.array(settingSchema).superRefine((settings, ctx)
   );
 });
 
+/**
+ * The values of a plugin's settings by key, as `ctx.settings.get()` gives them. The host checks them against a
+ * schema it builds from the plugin's own settings; this one holds for any plugin.
+ */
+export const settingsValuesSchema = z.record(settingKeySchema, z.union([z.string(), z.number(), z.boolean()]));
+
 export type Setting = z.infer<typeof settingSchema>;
+
+export type SettingsValues = z.infer<typeof settingsValuesSchema>;

@@ -1,4 +1,10 @@
 export { relativePathSchema } from './schemas/common.js';
+export { downloadRequestSchema, itemKeySchema, streamSchema } from './schemas/downloads.js';
+export { headersSchema, httpRequestSchema, httpResponseSchema } from './schemas/http.js';
 export { localeFileSchema } from './schemas/locale.js';
 export { manifestSchema, pluginIdSchema } from './schemas/manifest.js';
+export { progressSchema } from './schemas/progress.js';
+export { settingsValuesSchema } from './schemas/settings.js';
+export { jsonValueSchema, storageKeySchema } from './schemas/storage.js';
+export { choiceOptionSchema, chooseRequestSchema, chooseResultSchema } from './schemas/ui.js';
 export { sitesAllow } from './sites.js';
