@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { relativePathSchema } from './common.js';
+import { httpsUrlSchema, relativePathSchema } from './common.js';
 
 describe('relativePathSchema', () => {
   it('accepts a path inside the folder', () => {
@@ -16,5 +16,33 @@ describe('relativePathSchema', () => {
 
   it('refuses what is not a string', () => {
     expect(relativePathSchema.safeParse(42).success).toBe(false);
+  });
+});
+
+describe('httpsUrlSchema', () => {
+  it.each(['https://archive.org/account/login', 'https://archive.org', 'https://archive.org:8443/a?b=c#d'])(
+    'accepts %j as it is',
+    (url) => {
+      expect(httpsUrlSchema.parse(url)).toBe(url);
+    }
+  );
+
+  it.each([
+    'http://archive.org/account/login',
+    'HTTPS://archive.org/',
+    'https:archive.org/account/login',
+    'https:/archive.org/account/login',
+    'https:\\\\archive.org/account/login',
+    'https://archive.org\\account\\login',
+    ' https://archive.org/',
+    'https://archive.org/ ',
+    'https://archive.org/\taccount',
+    'https://arch\nive.org/',
+    'https://archive.org/\u0001',
+    'https://',
+    'https://[nope/',
+    'archive.org',
+  ])('refuses %j', (url) => {
+    expect(httpsUrlSchema.safeParse(url).success).toBe(false);
   });
 });
