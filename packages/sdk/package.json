@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit"
   },
   "files": [
-    "dist"
+    "dist",
+    "manifest.schema.json"
   ],
   "exports": {
     ".": {
@@ -21,7 +22,8 @@
     "./schemas": {
       "types": "./dist/schemas.d.ts",
       "default": "./dist/schemas.js"
-    }
+    },
+    "./manifest.schema.json": "./manifest.schema.json"
   },
   "dependencies": {
     "zod": "^4.6.7"
