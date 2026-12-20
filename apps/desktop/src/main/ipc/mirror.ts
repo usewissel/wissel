@@ -21,8 +21,8 @@ export function createMirror(initial: State, announce: (change: StateChange) => 
     },
     set(slice, value) {
       revision += 1;
-      slices[slice] = { revision, value };
-      announce({ slice, revision, value });
+      slices[slice] = { revision, value } as StateSnapshot[typeof slice];
+      announce({ slice, revision, value } as StateChange);
     },
   };
 }

@@ -1,0 +1,17 @@
+.install {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-xs);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uu-space-m);
+}
+
+.actions {
+  display: flex;
+  gap: var(--uu-space-xs);
+}

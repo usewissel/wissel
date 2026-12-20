@@ -1,4 +1,13 @@
 .cards {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  align-content: start;
+  gap: var(--uu-space-s);
+  overflow-y: auto;
+}
+
+.empty {
   display: flex;
   flex: 1;
   align-items: center;

@@ -7,4 +7,7 @@ export { progressSchema } from './context/progress.js';
 export { settingsValuesSchema } from './manifest/settings.js';
 export { jsonValueSchema, storageKeySchema } from './context/storage.js';
 export { choiceOptionSchema, chooseRequestSchema, chooseResultSchema } from './context/ui.js';
-export { sitesAllow } from '../rules/sites.js';
+export { relativePathProblem } from '../rules/paths.js';
+export { sitesAllow, sitesCover } from '../rules/sites.js';
+export { textKeys } from '../rules/texts.js';
+export { apiVersionAllows } from '../rules/versions.js';

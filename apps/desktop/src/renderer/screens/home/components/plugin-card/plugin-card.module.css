@@ -1,0 +1,69 @@
+.card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--uu-space-m);
+  padding: var(--uu-space-m);
+  border: 1px solid var(--uu-color-neutral-200);
+  border-radius: var(--uu-radius-m);
+}
+
+.icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--uu-radius-s);
+  background-color: var(--uu-color-neutral-a5);
+  object-fit: contain;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--uu-space-2xs);
+  min-width: 0;
+}
+
+.title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--uu-space-xs);
+}
+
+.path {
+  overflow-wrap: anywhere;
+}
+
+.consent {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--uu-space-xs);
+}
+
+.problems summary {
+  cursor: pointer;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--uu-space-xs);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-s);
+  padding: var(--uu-space-l);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--uu-space-xs);
+  margin-top: var(--uu-space-s);
+}

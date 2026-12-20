@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { HostBridge } from '../../shared/ipc/bridge';
-import type { StateChange, StateSnapshot } from '../../shared/ipc/contract';
+import type { State, StateChange, StateSnapshot } from '../../shared/ipc/contract';
+import type { InstalledPlugin } from '../../shared/ipc/plugins';
 
 import { connectMirror } from './mirror';
 
@@ -9,11 +10,20 @@ const app = { name: 'Wissel', version: '0.0.0' };
 const newerApp = { name: 'Wissel', version: '0.1.0' };
 const newestApp = { name: 'Wissel', version: '0.2.0' };
 
+const plugin: InstalledPlugin = {
+  id: 'example.archive',
+  source: { kind: 'archive' },
+  enabled: true,
+  details: { name: 'Internet Archive', description: 'Saves what archive.org holds', version: '1.2.0' },
+  status: { kind: 'ready' },
+  revision: 1,
+};
+
 function snapshotAt(revision: number, value = app): StateSnapshot {
-  return { app: { revision, value } };
+  return { app: { revision, value }, plugins: { revision, value: [] } };
 }
 
-function changeAt(revision: number, value: StateChange['value']): StateChange {
+function changeAt(revision: number, value: State['app']): StateChange {
   return { slice: 'app', revision, value };
 }
 
@@ -44,7 +54,7 @@ describe('connectMirror', () => {
 
     main.answer(snapshotAt(0));
 
-    expect((await connecting).getState()).toEqual({ app });
+    expect((await connecting).getState()).toEqual({ app, plugins: [] });
   });
 
   it('subscribes to the changes before it asks for the snapshot', async () => {
@@ -66,7 +76,7 @@ describe('connectMirror', () => {
     main.send(changeAt(2, newerApp));
     main.answer(snapshotAt(1));
 
-    expect((await connecting).getState()).toEqual({ app: newerApp });
+    expect((await connecting).getState()).toEqual({ app: newerApp, plugins: [] });
   });
 
   it('drops a change that arrives before the snapshot and is already in it', async () => {
@@ -76,7 +86,7 @@ describe('connectMirror', () => {
     main.send(changeAt(1, app));
     main.answer(snapshotAt(2, newerApp));
 
-    expect((await connecting).getState()).toEqual({ app: newerApp });
+    expect((await connecting).getState()).toEqual({ app: newerApp, plugins: [] });
   });
 
   it('applies the changes that arrive after the snapshot', async () => {
@@ -89,7 +99,7 @@ describe('connectMirror', () => {
     main.send(changeAt(1, newerApp));
     main.send(changeAt(2, newestApp));
 
-    expect(store.getState()).toEqual({ app: newestApp });
+    expect(store.getState()).toEqual({ app: newestApp, plugins: [] });
   });
 
   it('drops a change older than the one the store holds', async () => {
@@ -102,6 +112,18 @@ describe('connectMirror', () => {
     main.send(changeAt(2, newestApp));
     main.send(changeAt(1, newerApp));
 
-    expect(store.getState()).toEqual({ app: newestApp });
+    expect(store.getState()).toEqual({ app: newestApp, plugins: [] });
+  });
+
+  it('applies a change to the plugins, their slice whole, and leaves the other slices as they are', async () => {
+    const main = fakeMainProcess();
+    const connecting = connectMirror(main.bridge);
+
+    main.answer(snapshotAt(0));
+    const store = await connecting;
+
+    main.send({ slice: 'plugins', revision: 1, value: [plugin] });
+
+    expect(store.getState()).toEqual({ app, plugins: [plugin] });
   });
 });

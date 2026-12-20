@@ -4,11 +4,16 @@
   "license": "MIT",
   "scripts": {
     "start:dev": "npm run start:dev -w @wissel/desktop",
+    "build:sdk": "npm run build -w @wissel/sdk",
+    "pretypecheck": "npm run build:sdk",
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "prelint": "npm run build:sdk",
     "lint": "eslint .",
+    "prelint:fix": "npm run build:sdk",
     "lint:fix": "eslint . --fix",
     "format": "prettier --check .",
     "format:fix": "prettier --write .",
+    "pretest": "npm run build:sdk",
     "test": "vitest run --passWithNoTests"
   },
   "workspaces": [

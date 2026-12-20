@@ -1,14 +1,35 @@
 import { Text } from '@urapps/ui';
 import { useTranslation } from 'react-i18next';
 
+import { useHostStore } from '../../../../state/store';
+import type { ShownOutcome } from '../install-review';
+import { PluginCard } from '../plugin-card';
+
 import classes from './plugin-cards.module.css';
 
-export function PluginCards() {
+interface PluginCardsProps {
+  /** Shows a plugin held for review again, as one asking for access the user has not granted is. */
+  onReview: (outcome: ShownOutcome) => void;
+}
+
+/** The installed plugins, in the order they were first installed. */
+export function PluginCards({ onReview }: PluginCardsProps) {
   const { t } = useTranslation();
+  const plugins = useHostStore((state) => state.plugins);
+
+  if (plugins.length === 0) {
+    return (
+      <section className={classes.empty} aria-label={t('home.plugins.label')}>
+        <Text color="secondary">{t('home.plugins.empty')}</Text>
+      </section>
+    );
+  }
 
   return (
     <section className={classes.cards} aria-label={t('home.plugins.label')}>
-      <Text color="secondary">{t('home.plugins.empty')}</Text>
+      {plugins.map((plugin) => (
+        <PluginCard key={plugin.id} plugin={plugin} onReview={onReview} />
+      ))}
     </section>
   );
 }

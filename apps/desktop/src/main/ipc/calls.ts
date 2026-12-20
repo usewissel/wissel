@@ -29,6 +29,6 @@ export function handleCall<Channel extends CallChannel>(
       throw new Error(`Refused ${channel}: ${z.prettifyError(parsed.error)}`);
     }
 
-    return handler(parsed.data);
+    return handler(parsed.data as ParsedArgs<Channel>);
   });
 }

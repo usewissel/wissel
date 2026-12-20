@@ -9,7 +9,48 @@
     },
     "plugins": {
       "label": "Plugins",
-      "empty": "No plugins are installed yet."
+      "empty": "No plugins are installed yet.",
+      "installFromFile": "Install from file…",
+      "loadFromFolder": "Load from folder…",
+      "failed": "Something went wrong: {{message}}",
+      "builtFor": "It is built for Wissel {{version}}, and this is Wissel {{app}}.",
+      "builtForLater": "It is built for Wissel {{version}} or later, and this is Wissel {{app}}.",
+      "card": {
+        "enabled": "Switch {{name}} on",
+        "fromFolder": "Folder",
+        "remove": "Remove",
+        "needsConsent": "Asks for access you have not granted, and stays off until you agree.",
+        "reviewAccess": "Review access",
+        "incompatible": "Incompatible.",
+        "invalid": "Its files have problems"
+      },
+      "removal": {
+        "title": "Remove {{name}}?",
+        "archive": "Wissel deletes its files.",
+        "folder": "Wissel stops loading it. Its folder stays as it is.",
+        "confirm": "Remove",
+        "cancel": "Cancel"
+      },
+      "review": {
+        "title": "Install {{name}}?",
+        "identity": "{{id}}, version {{version}}",
+        "fromArchive": "From the file {{file}}",
+        "fromFolder": "From the folder {{path}}",
+        "replaces": "Replaces version {{version}}, installed from an archive.",
+        "replacesFolder": "Replaces version {{version}}, loaded from a folder.",
+        "older": "This version is older than the one installed.",
+        "sites": "Sites it can reach",
+        "everySite": "Every public site",
+        "noSites": "No sites",
+        "signIn": "Pages it signs in on",
+        "tools": "Tools it uses",
+        "new": "New",
+        "install": "Install",
+        "cancel": "Cancel",
+        "refused": "This plugin cannot be installed",
+        "invalid": "Its files have problems:",
+        "close": "Close"
+      }
     }
   }
 }
