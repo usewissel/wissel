@@ -12,7 +12,8 @@
     "start:preview": "electron-vite preview",
     "build": "electron-vite build",
     "build:unpack": "electron-vite build && electron-builder --dir",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b --noEmit",
+    "postinstall": "install-electron"
   },
   "dependencies": {
     "zod": "^4.6.7"
@@ -24,7 +25,7 @@
     "@urapps/common": "^1.0.0-rc.3",
     "@urapps/react": "^1.0.0-rc.5",
     "@urapps/ui": "^1.0.0-3",
-    "electron": "^45.8.2",
+    "electron": "45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "i18next": "^27.2.15",
