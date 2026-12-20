@@ -1,4 +1,5 @@
 import config from '@urapps/eslint-config';
+import reactConfig from '@urapps/eslint-config/react';
 import { defineConfig } from 'eslint/config';
 
 const sdkStandsAlone = {
@@ -85,6 +86,7 @@ export default defineConfig(
   },
   {
     files: ['apps/desktop/src/renderer/**'],
+    extends: [reactConfig],
     rules: {
       'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'preload'), electronAndNode] }],
     },

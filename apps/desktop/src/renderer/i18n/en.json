@@ -1,0 +1,15 @@
+{
+  "app": {
+    "version": "{{name}} {{version}}"
+  },
+  "home": {
+    "link": {
+      "label": "Link",
+      "placeholder": "Paste or drop a link"
+    },
+    "plugins": {
+      "label": "Plugins",
+      "empty": "No plugins are installed yet."
+    }
+  }
+}
