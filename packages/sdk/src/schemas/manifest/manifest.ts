@@ -1,6 +1,7 @@
 import * as z from 'zod';
 
 import { EVERY_SITE, SITE_PATTERN, sitesAllow } from '../../rules/sites.js';
+import { API_VERSION_PATTERN } from '../../rules/versions.js';
 import { addRepeatIssues, httpsUrlSchema, relativePathSchema } from '../common.js';
 
 import { localeTagSchema, textRefSchema } from './locale.js';
@@ -25,7 +26,7 @@ export const versionSchema = z
  * The Wissel versions a plugin was built for: a caret range on a minor version, `^X.Y.0`, meaning Wissel X.Y and
  * every later version with the same major, or for `0.x` only that minor (ADR-0009).
  */
-export const apiVersionSchema = z.string().regex(/^\^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.0$/);
+export const apiVersionSchema = z.string().regex(API_VERSION_PATTERN);
 
 /**
  * A pattern of the links a plugin handles: `*` for any link, or a pattern in `URLPattern` syntax (ADR-0015) without

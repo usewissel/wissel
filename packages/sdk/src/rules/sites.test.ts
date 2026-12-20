@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { SITE_PATTERN, sitesAllow } from './sites.js';
+import { SITE_PATTERN, sitesAllow, sitesCover } from './sites.js';
 
 describe('SITE_PATTERN', () => {
   it.each(['archive.org', '*.archive.org', 'ia800.us.archive.org', 'a-b.co.uk', 'xn--80aswg.xn--p1ai', '9gag.com'])(
@@ -69,5 +69,43 @@ describe('sitesAllow', () => {
   it('takes host names as URL gives them', () => {
     expect(sitesAllow(['xn--80aswg.xn--p1ai'], new URL('https://САЙТ.рф/').hostname)).toBe(true);
     expect(sitesAllow(['archive.org'], new URL('https://ARCHIVE.org/').hostname)).toBe(true);
+  });
+});
+
+describe('sitesCover', () => {
+  it('covers every site, * included, with *', () => {
+    expect(sitesCover(['*'], 'archive.org')).toBe(true);
+    expect(sitesCover(['*'], '*.archive.org')).toBe(true);
+    expect(sitesCover(['*'], '*')).toBe(true);
+  });
+
+  it('does not cover * with a list of sites', () => {
+    expect(sitesCover(['archive.org', '*.archive.org'], '*')).toBe(false);
+  });
+
+  it('covers a name with the same name, or with *. of a name above it, but not with *. of the name itself', () => {
+    expect(sitesCover(['archive.org'], 'archive.org')).toBe(true);
+    expect(sitesCover(['*.archive.org'], 'www.archive.org')).toBe(true);
+    expect(sitesCover(['*.archive.org'], 'archive.org')).toBe(false);
+  });
+
+  it('covers *. of a name with *. of the same name or of a name above it', () => {
+    expect(sitesCover(['*.archive.org'], '*.archive.org')).toBe(true);
+    expect(sitesCover(['*.archive.org'], '*.us.archive.org')).toBe(true);
+  });
+
+  it('does not cover *. of a name with the name, its subdomains, or *. of a name below it', () => {
+    expect(sitesCover(['archive.org'], '*.archive.org')).toBe(false);
+    expect(sitesCover(['archive.org', 'www.archive.org'], '*.archive.org')).toBe(false);
+    expect(sitesCover(['*.us.archive.org'], '*.archive.org')).toBe(false);
+  });
+
+  it('does not cover a name that only ends with the same letters', () => {
+    expect(sitesCover(['*.archive.org'], 'evilarchive.org')).toBe(false);
+    expect(sitesCover(['*.archive.org'], '*.evilarchive.org')).toBe(false);
+  });
+
+  it('covers nothing with no sites', () => {
+    expect(sitesCover([], 'archive.org')).toBe(false);
   });
 });

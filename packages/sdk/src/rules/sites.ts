@@ -29,3 +29,24 @@ export function sitesAllow(sites: readonly string[], hostname: string): boolean 
     return hostname === site;
   });
 }
+
+/**
+ * Whether the sites `granted` cover `site`, a site a manifest declares: every host name that `site` stands for belongs
+ * to them. `*` covers every site; `*.archive.org` covers `www.archive.org` and `*.us.archive.org`, but not
+ * `archive.org`.
+ */
+export function sitesCover(granted: readonly string[], site: string): boolean {
+  if (granted.includes(EVERY_SITE)) {
+    return true;
+  }
+
+  if (site === EVERY_SITE) {
+    return false;
+  }
+
+  if (site.startsWith('*.')) {
+    return granted.some((entry) => entry.startsWith('*.') && site.slice(1).endsWith(entry.slice(1)));
+  }
+
+  return sitesAllow(granted, site);
+}
