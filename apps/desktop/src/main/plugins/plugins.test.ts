@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../storage';
 
 import { loadPlugins } from './plugins';
-import type { Plugins, PluginsOptions, ReviewOutcome } from './plugins';
+import type { PluginIcon, Plugins, PluginsOptions, ReviewOutcome } from './plugins';
 import { listPlugins } from './registry';
 
 const ID = 'example.archive';
@@ -116,6 +116,10 @@ function tokenOf(outcome: ReviewOutcome): string {
 
 async function install(plugins: Plugins, review: Promise<ReviewOutcome>): Promise<void> {
   await plugins.install(tokenOf(await review));
+}
+
+function iconText(icon: PluginIcon | undefined) {
+  return icon && { text: new TextDecoder().decode(icon.bytes), type: icon.type };
 }
 
 function exists(path: string): Promise<boolean> {
@@ -444,6 +448,35 @@ describe('loadPlugins', () => {
 
     await expect(plugins.install(token)).rejects.toThrow('No plugin is held for review under this token');
     expect(plugins.list()).toEqual([]);
+  });
+
+  it('gives the icon of an installed plugin while its files pass the check', async () => {
+    const { watchers, open } = setUp();
+    const plugins = await open();
+    const folder = await writeFolder('plugin');
+
+    await install(plugins, plugins.reviewFolder(folder));
+
+    expect(iconText(await plugins.icon(ID))).toEqual({ text: 'icon', type: 'image/png' });
+
+    await writeFile(join(folder, 'manifest.json'), '{');
+    await watchers.get(folder)?.();
+
+    expect(await plugins.icon(ID)).toBeUndefined();
+    expect(await plugins.icon('example.other')).toBeUndefined();
+  });
+
+  it('gives the icon of the plugin held for review, until it is let go', async () => {
+    const plugins = await setUp().open();
+    const svg = { 'manifest.json': { ...manifest, icon: 'icon.svg' }, 'icon.svg': '<svg/>' };
+    const token = tokenOf(await plugins.reviewArchive(await writeArchive('archive.wissel', svg)));
+
+    expect(iconText(await plugins.reviewIcon(token))).toEqual({ text: '<svg/>', type: 'image/svg+xml' });
+    expect(await plugins.reviewIcon('another token')).toBeUndefined();
+
+    plugins.dismiss(token);
+
+    expect(await plugins.reviewIcon(token)).toBeUndefined();
   });
 
   it('tells its listeners of every change, until they stop listening', async () => {

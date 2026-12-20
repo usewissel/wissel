@@ -4,6 +4,7 @@ export { loadPlugins } from './plugins';
 export type {
   InstalledPlugin,
   PluginDetails,
+  PluginIcon,
   Plugins,
   PluginsOptions,
   PluginStatus,

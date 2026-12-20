@@ -1,0 +1,15 @@
+/** The host of the host protocol that serves the interface the images the host holds. */
+export const MEDIA_HOST = 'media';
+
+/** The origin of the images the host holds, which the interface's Content Security Policy allows in `img-src`. */
+export const MEDIA_ORIGIN = `wissel-host://${MEDIA_HOST}`;
+
+/** The address of the icon of the installed plugin `id`, which changes with `revision` whenever its files are read again. */
+export function pluginIconUrl(id: string, revision: number): string {
+  return `${MEDIA_ORIGIN}/plugins/${id}/icon?v=${revision}`;
+}
+
+/** The address of the icon of the plugin held for review under `token`. */
+export function reviewIconUrl(token: string): string {
+  return `${MEDIA_ORIGIN}/reviews/${token}/icon`;
+}

@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 
 import { archiveSizeProblem, readArchive } from './archive';
-import { checkPlugin } from './check';
+import { checkPlugin, iconType } from './check';
 import type { Check, CheckedPlugin, Refusal } from './check';
 import { cleanUpCopies, copyFolder, removeCopies, writeCopy } from './installs';
 import { asksForMore, markPermissions } from './permissions';
@@ -47,6 +47,12 @@ export interface InstalledPlugin {
   revision: number;
 }
 
+/** The icon of a plugin: its bytes and their content type. */
+export interface PluginIcon {
+  bytes: Uint8Array;
+  type: 'image/png' | 'image/svg+xml';
+}
+
 /** A plugin held for the user to review before it is installed. */
 export interface Review {
   token: string;
@@ -82,6 +88,10 @@ export interface Plugins {
   setEnabled(id: string, enabled: boolean): Promise<void>;
   /** Uninstalls the plugin `id`: its record and its copy go, a folder it was loaded from stays. */
   remove(id: string): Promise<void>;
+  /** The icon of the installed plugin `id`, while its files pass the check. */
+  icon(id: string): Promise<PluginIcon | undefined>;
+  /** The icon of the plugin held for review under `token`. */
+  reviewIcon(token: string): Promise<PluginIcon | undefined>;
   /** Stops watching the folders of plugins. */
   close(): void;
 }
@@ -109,6 +119,7 @@ interface Entry {
 interface Pending {
   token: string;
   plugin: CheckedPlugin;
+  files: PluginFiles;
   source: { kind: 'archive'; file: string; files: ReadonlyMap<string, Uint8Array> } | { kind: 'folder'; path: string };
 }
 
@@ -159,7 +170,7 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
       return { kind: 'refused', refusal: check.refusal };
     }
 
-    pending = { token: randomUUID(), plugin: check.plugin, source };
+    pending = { token: randomUUID(), plugin: check.plugin, files, source };
 
     return { kind: 'review', review: reviewOf(pending) };
   }
@@ -318,6 +329,15 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
         notify();
       });
     },
+    icon(id) {
+      const entry = entries.get(id);
+      const plugin = entry && passingPlugin(entry);
+
+      return entry && plugin ? iconOf(entry.files, plugin) : Promise.resolve(undefined);
+    },
+    reviewIcon(token) {
+      return pending?.token === token ? iconOf(pending.files, pending.plugin) : Promise.resolve(undefined);
+    },
     close() {
       for (const entry of entries.values()) {
         entry.stopWatching?.();
@@ -326,17 +346,30 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
   };
 }
 
+/** The plugin that `entry` holds, if its files pass the check as the plugin it is installed as. */
+function passingPlugin({ record, check }: Entry): CheckedPlugin | undefined {
+  const status = statusOf(record, check);
+
+  return check.ok && (status.kind === 'ready' || status.kind === 'needs-consent') ? check.plugin : undefined;
+}
+
+async function iconOf(files: PluginFiles, { manifest }: CheckedPlugin): Promise<PluginIcon | undefined> {
+  const type = iconType(manifest.icon);
+  const read = await files.read(manifest.icon);
+
+  return type && read.ok ? { bytes: read.bytes, type } : undefined;
+}
+
 function installedPlugin(entry: Entry, languages: readonly string[]): InstalledPlugin {
   const { record, check } = entry;
-  const status = statusOf(record, check);
-  const passes = check.ok && (status.kind === 'ready' || status.kind === 'needs-consent');
+  const plugin = passingPlugin(entry);
 
   return {
     id: record.id,
     source: record.source === 'archive' ? { kind: 'archive' } : { kind: 'folder', path: record.path },
     enabled: record.enabled,
-    details: passes ? detailsOf(check.plugin, languages) : null,
-    status,
+    details: plugin ? detailsOf(plugin, languages) : null,
+    status: statusOf(record, check),
     revision: entry.revision,
   };
 }

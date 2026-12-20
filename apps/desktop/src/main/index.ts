@@ -26,7 +26,7 @@ app.whenReady().then(async () => {
     database.close();
   });
 
-  setUpHostSession();
+  setUpHostSession(plugins);
   registerIpc();
   createHostWindow();
 

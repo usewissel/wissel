@@ -26,7 +26,10 @@ type LocaleRead = { ok: true; locale: string; texts: LocaleFile } | { ok: false;
 
 const MANIFEST = 'manifest.json';
 
-const ICON_EXTENSIONS = ['.png', '.svg'];
+const ICON_TYPES = {
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+} as const;
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
@@ -87,14 +90,16 @@ async function fileProblems(files: PluginFiles, path: string, problems: Problem[
   return read.ok ? problems : [problem(path, read.problem)];
 }
 
-function iconFormatProblems(path: string): Problem[] {
+/** The content type of the icon at `path`, a PNG or an SVG file by its extension; `undefined` for any other. */
+export function iconType(path: string): (typeof ICON_TYPES)[keyof typeof ICON_TYPES] | undefined {
   const lower = path.toLowerCase();
+  const extension = Object.keys(ICON_TYPES).find((known) => lower.endsWith(known));
 
-  if (ICON_EXTENSIONS.some((extension) => lower.endsWith(extension))) {
-    return [];
-  }
+  return extension === undefined ? undefined : ICON_TYPES[extension as keyof typeof ICON_TYPES];
+}
 
-  return [problem(path, 'The icon is neither a PNG nor an SVG file, by its extension')];
+function iconFormatProblems(path: string): Problem[] {
+  return iconType(path) ? [] : [problem(path, 'The icon is neither a PNG nor an SVG file, by its extension')];
 }
 
 /** The plugin's locale files by language, with the problems of those that do not pass. */
