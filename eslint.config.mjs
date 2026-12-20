@@ -6,6 +6,32 @@ const sdkStandsAlone = {
   message: 'The SDK depends on nothing in the app (ADR-0006).',
 };
 
+const mainModules = [
+  'downloads',
+  'ipc',
+  'matching',
+  'plugins',
+  'postprocess',
+  'runtime',
+  'sessions',
+  'settings',
+  'storage',
+  'window',
+];
+
+/** Refuses imports from the folders of `apps/desktop/src` named, which run in another process. */
+function otherProcesses(...folders) {
+  return {
+    regex: `^(\\.\\./)+(${folders.join('|')})(/|$)`,
+    message: 'Code that runs in another process is not imported; what processes share lives in src/shared.',
+  };
+}
+
+const mainModuleInternals = {
+  regex: `^\\.\\.?/(\\.\\./)*(${mainModules.join('|')})/`,
+  message: 'A module of the main process is imported through its index.ts, never its internals (ADR-0018).',
+};
+
 export default defineConfig(
   config,
   {
@@ -38,6 +64,30 @@ export default defineConfig(
           ],
         },
       ],
+    },
+  },
+  {
+    files: ['apps/desktop/src/main/**'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [otherProcesses('preload', 'renderer'), mainModuleInternals] }],
+    },
+  },
+  {
+    files: ['apps/desktop/src/preload/**'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'renderer')] }],
+    },
+  },
+  {
+    files: ['apps/desktop/src/renderer/**'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'preload')] }],
+    },
+  },
+  {
+    files: ['apps/desktop/src/shared/**'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'preload', 'renderer')] }],
     },
   },
   { ignores: ['**/out/', '**/dist/'] }

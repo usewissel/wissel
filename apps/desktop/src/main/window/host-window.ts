@@ -1,6 +1,13 @@
+import { join } from 'node:path';
 import { BrowserWindow } from 'electron';
+import type { WebContents, WebFrameMain } from 'electron';
 
+import { isInterfaceFrame } from './host-frame';
 import { HOST_PAGE_URL } from './host-protocol';
+
+const pageUrl = process.env.ELECTRON_RENDERER_URL || HOST_PAGE_URL;
+
+let currentWindow: BrowserWindow | undefined;
 
 /**
  * Opens the window of the host interface: a sandboxed renderer with context isolation and no Node, which opens no
@@ -8,15 +15,30 @@ import { HOST_PAGE_URL } from './host-protocol';
  */
 export function createHostWindow(): void {
   const hostWindow = new BrowserWindow({
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/host.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  currentWindow = hostWindow;
+  hostWindow.on('closed', () => {
+    currentWindow = undefined;
   });
 
   hostWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   hostWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  hostWindow.loadURL(pageUrl);
+}
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    hostWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
-  } else {
-    hostWindow.loadURL(HOST_PAGE_URL);
-  }
+/** Whether `frame` is the host interface in the host window open now. */
+export function isHostFrame(frame: WebFrameMain | null): boolean {
+  return isInterfaceFrame(frame, currentWindow?.webContents, pageUrl);
+}
+
+/** The web contents of the host window, while it is open. */
+export function hostWebContents(): WebContents | undefined {
+  return currentWindow?.webContents;
 }
