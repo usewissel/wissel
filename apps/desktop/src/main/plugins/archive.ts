@@ -41,8 +41,10 @@ const CHUNK_BYTES = 16 * 1024;
  * match the index by name and size, so the files read are the ones any zip tool shows.
  */
 export function readArchive(archive: Uint8Array, limits: ArchiveLimits = ARCHIVE_LIMITS): ArchiveRead {
-  if (archive.length > limits.archiveBytes) {
-    return refused(null, `The archive is larger than ${mebibytes(limits.archiveBytes)}`);
+  const sizeProblem = archiveSizeProblem(archive.length, limits);
+
+  if (sizeProblem) {
+    return { ok: false, problems: [sizeProblem] };
   }
 
   const entries = listEntries(archive);
@@ -58,6 +60,13 @@ export function readArchive(archive: Uint8Array, limits: ArchiveLimits = ARCHIVE
   }
 
   return unpack(archive, entries);
+}
+
+/** The problem of an archive of `bytes` bytes, if it is larger than `limits` allow. */
+export function archiveSizeProblem(bytes: number, limits: ArchiveLimits = ARCHIVE_LIMITS): Problem | undefined {
+  return bytes > limits.archiveBytes
+    ? problem(null, `The archive is larger than ${mebibytes(limits.archiveBytes)}`)
+    : undefined;
 }
 
 /** The entries that the index of `archive` lists, none of them unpacked; `undefined` if the index does not read. */
