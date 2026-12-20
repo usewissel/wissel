@@ -1,0 +1,15 @@
+{
+  /* Visit https://aka.ms/tsconfig to read more about this file */
+  "extends": "@urapps/tsconfig/react",
+  "compilerOptions": {
+    // Modules
+    "types": ["vite/client"],
+
+    // Projects
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+
+    // Interop Constraints
+    "verbatimModuleSyntax": true
+  },
+  "include": ["src/renderer", "src/preload", "src/shared"]
+}

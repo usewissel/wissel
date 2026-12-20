@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+
+import type { StateChange } from '../../shared/ipc/contract';
+
+import { createMirror } from './mirror';
+
+const app = { name: 'Wissel', version: '0.0.0' };
+const updatedApp = { name: 'Wissel', version: '0.1.0' };
+
+function setUp() {
+  const changes: StateChange[] = [];
+  const mirror = createMirror({ app }, (change) => changes.push(change));
+
+  return { changes, mirror };
+}
+
+describe('createMirror', () => {
+  it('holds every slice at revision 0 and announces nothing at first', () => {
+    const { changes, mirror } = setUp();
+
+    expect(mirror.snapshot()).toEqual({ app: { revision: 0, value: app } });
+    expect(changes).toEqual([]);
+  });
+
+  it('announces a change with the slice whole and a new revision', () => {
+    const { changes, mirror } = setUp();
+
+    mirror.set('app', updatedApp);
+
+    expect(changes).toEqual([{ slice: 'app', revision: 1, value: updatedApp }]);
+    expect(mirror.snapshot()).toEqual({ app: { revision: 1, value: updatedApp } });
+  });
+
+  it('gives every change a revision above the last one', () => {
+    const { changes, mirror } = setUp();
+
+    mirror.set('app', updatedApp);
+    mirror.set('app', app);
+
+    expect(changes.map((change) => change.revision)).toEqual([1, 2]);
+  });
+
+  it('leaves a snapshot already taken as it was', () => {
+    const { mirror } = setUp();
+    const snapshot = mirror.snapshot();
+
+    mirror.set('app', updatedApp);
+
+    expect(snapshot).toEqual({ app: { revision: 0, value: app } });
+  });
+});

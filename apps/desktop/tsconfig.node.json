@@ -11,5 +11,5 @@
     // Interop Constraints
     "verbatimModuleSyntax": true
   },
-  "include": ["src/main", "electron.vite.config.ts"]
+  "include": ["src/main", "src/shared", "electron.vite.config.ts"]
 }
