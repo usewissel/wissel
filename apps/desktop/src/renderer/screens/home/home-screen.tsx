@@ -3,8 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useHostStore } from '../../state/store';
 
-import { LinkField } from './link-field';
-import { PluginCards } from './plugin-cards';
+import { LinkField, PluginCards } from './components';
 import classes from './home-screen.module.css';
 
 export function HomeScreen() {
