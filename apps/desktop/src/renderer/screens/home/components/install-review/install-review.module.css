@@ -1,0 +1,49 @@
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-s);
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: var(--uu-space-l);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--uu-space-m);
+}
+
+.icon {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--uu-radius-s);
+  object-fit: contain;
+}
+
+.permissions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-2xs);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-2xs);
+  margin: 0;
+  padding-left: var(--uu-space-l);
+}
+
+.permission {
+  display: flex;
+  align-items: center;
+  gap: var(--uu-space-xs);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--uu-space-xs);
+  margin-top: var(--uu-space-s);
+}

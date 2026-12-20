@@ -1,0 +1,17 @@
+.problems {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-2xs);
+  margin: 0;
+  padding-left: var(--uu-space-l);
+}
+
+.problem {
+  color: var(--uu-color-text-secondary);
+}
+
+.where {
+  margin-right: var(--uu-space-xs);
+  font-family: ui-monospace, monospace;
+  font-size: var(--uu-font-size-xs);
+}
