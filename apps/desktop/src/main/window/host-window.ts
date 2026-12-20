@@ -1,11 +1,11 @@
 import { join } from 'node:path';
-import { BrowserWindow } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import type { WebContents, WebFrameMain } from 'electron';
 
 import { isInterfaceFrame } from './host-frame';
 import { HOST_PAGE_URL } from './host-protocol';
 
-const pageUrl = process.env.ELECTRON_RENDERER_URL || HOST_PAGE_URL;
+const pageUrl = app.isPackaged ? HOST_PAGE_URL : process.env.ELECTRON_RENDERER_URL || HOST_PAGE_URL;
 
 let currentWindow: BrowserWindow | undefined;
 
