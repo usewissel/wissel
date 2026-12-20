@@ -8,14 +8,18 @@
   "productName": "Wissel",
   "main": "./out/main/index.js",
   "scripts": {
+    "prestart:dev": "npm run build -w @wissel/sdk",
     "start:dev": "electron-vite dev",
+    "prestart:preview": "npm run build -w @wissel/sdk",
     "start:preview": "electron-vite preview",
+    "prebuild": "npm run build -w @wissel/sdk",
     "build": "electron-vite build",
-    "build:unpack": "electron-vite build && electron-builder --dir",
+    "build:unpack": "npm run build && electron-builder --dir",
     "typecheck": "tsc -b --noEmit",
     "postinstall": "install-electron"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -25,6 +29,7 @@
     "@urapps/common": "^1.0.0-rc.3",
     "@urapps/react": "^1.0.0-rc.5",
     "@urapps/ui": "^1.0.0-3",
+    "@wissel/sdk": "*",
     "electron": "45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",

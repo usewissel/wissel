@@ -29,9 +29,6 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Build SDK
-        run: npm run build -w @wissel/sdk
-
       - name: Lint
         run: npm run lint
 
