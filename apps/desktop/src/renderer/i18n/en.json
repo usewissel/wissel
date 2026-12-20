@@ -33,6 +33,7 @@
       },
       "review": {
         "title": "Install {{name}}?",
+        "identity": "{{id}}, version {{version}}",
         "fromArchive": "From the file {{file}}",
         "fromFolder": "From the folder {{path}}",
         "replaces": "Replaces version {{version}}, installed from an archive.",

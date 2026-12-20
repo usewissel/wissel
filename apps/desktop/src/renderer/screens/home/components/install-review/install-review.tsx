@@ -64,7 +64,7 @@ function PluginReview({ review, onClose }: { review: Review; onClose: () => void
             {t('home.plugins.review.title', { name: details.name })}
           </Heading>
           <Text size="s" color="secondary">
-            {details.version}
+            {t('home.plugins.review.identity', { id: review.id, version: details.version })}
           </Text>
         </div>
       </header>
