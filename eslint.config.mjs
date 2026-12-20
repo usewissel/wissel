@@ -7,18 +7,24 @@ const sdkStandsAlone = {
   message: 'The SDK depends on nothing in the app (ADR-0006).',
 };
 
-const mainModules = [
-  'downloads',
-  'ipc',
-  'matching',
-  'plugins',
-  'postprocess',
-  'runtime',
-  'sessions',
-  'settings',
-  'storage',
-  'window',
-];
+/**
+ * The modules of the main process, each with the modules it may import (ADR-0018). A module imports no other module
+ * that its row does not name.
+ */
+const mainModuleImports = {
+  downloads: [],
+  ipc: ['plugins', 'window'],
+  matching: [],
+  plugins: ['storage'],
+  postprocess: [],
+  runtime: [],
+  sessions: [],
+  settings: [],
+  storage: [],
+  window: [],
+};
+
+const mainModules = Object.keys(mainModuleImports);
 
 /** Refuses imports from the folders of `apps/desktop/src` named, which run in another process. */
 function otherProcesses(...folders) {
@@ -32,6 +38,16 @@ const mainModuleInternals = {
   regex: `^\\.\\.?/(\\.\\./)*(${mainModules.join('|')})/`,
   message: 'A module of the main process is imported through its index.ts, never its internals (ADR-0018).',
 };
+
+/** Refuses imports of the modules of the main process that the row of `module` in `mainModuleImports` does not name. */
+function modulesNotImportedBy(module) {
+  const refused = mainModules.filter((other) => other !== module && !mainModuleImports[module].includes(other));
+
+  return {
+    regex: `^(\\.\\./)+(${refused.join('|')})(/|$)`,
+    message: `The ${module} module imports only the modules its row in mainModuleImports names (ADR-0018).`,
+  };
+}
 
 const electronAndNode = {
   regex: '^(electron(/.*)?|node:.*)$',
@@ -78,6 +94,15 @@ export default defineConfig(
       'no-restricted-imports': ['error', { patterns: [otherProcesses('preload', 'renderer'), mainModuleInternals] }],
     },
   },
+  ...mainModules.map((module) => ({
+    files: [`apps/desktop/src/main/${module}/**`],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [otherProcesses('preload', 'renderer'), mainModuleInternals, modulesNotImportedBy(module)] },
+      ],
+    },
+  })),
   {
     files: ['apps/desktop/src/preload/**'],
     rules: {
