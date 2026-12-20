@@ -1,6 +1,6 @@
 {
   "name": "@wissel/sdk",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "The Wissel plugin contract: its types, its schemas and a stand-in context for testing plugins",
   "license": "MIT",
