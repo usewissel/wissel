@@ -27,7 +27,7 @@ app.whenReady().then(async () => {
   });
 
   setUpHostSession(plugins);
-  registerIpc();
+  registerIpc(plugins);
   createHostWindow();
 
   app.on('activate', () => {

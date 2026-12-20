@@ -1,22 +1,45 @@
 import * as z from 'zod';
 
+import { installedPluginSchema, reviewOutcomeSchema } from './plugins';
+
 const revisionSchema = z.number().int().nonnegative();
 
 const appInfoSchema = z.object({ name: z.string(), version: z.string() });
 
+const pluginsSchema = z.array(installedPluginSchema);
+
 /** The state of the main process that the interface mirrors, by slice, each with the revision of its last change. */
 const stateSnapshotSchema = z.object({
   app: z.object({ revision: revisionSchema, value: appInfoSchema }),
+  /** The installed plugins, in the order they were first installed. */
+  plugins: z.object({ revision: revisionSchema, value: pluginsSchema }),
 });
 
 /** A change to one slice of the mirrored state: the slice whole, with the revision of the change. */
 const stateChangeSchema = z.discriminatedUnion('slice', [
   z.object({ slice: z.literal('app'), revision: revisionSchema, value: appInfoSchema }),
+  z.object({ slice: z.literal('plugins'), revision: revisionSchema, value: pluginsSchema }),
 ]);
+
+const pluginIdSchema = z.strictObject({ id: z.string() });
+
+const reviewTokenSchema = z.strictObject({ token: z.string() });
 
 /** The calls the interface makes to the main process: the schema of each call's argument and of its result. */
 export const calls = {
   'state:snapshot': { args: z.undefined(), result: stateSnapshotSchema },
+  /** Asks the user for a `.wissel` archive in a dialog of the main process, and holds the plugin in it for review. */
+  'plugins:choose-archive': { args: z.undefined(), result: reviewOutcomeSchema },
+  /** Asks the user for a plugin's folder in a dialog of the main process, and holds the plugin in it for review. */
+  'plugins:choose-folder': { args: z.undefined(), result: reviewOutcomeSchema },
+  /** Holds for review again the installed plugin loaded from a folder, as when it asks for more than it was granted. */
+  'plugins:review': { args: pluginIdSchema, result: reviewOutcomeSchema },
+  /** Installs the plugin held for review under the token. */
+  'plugins:install': { args: reviewTokenSchema, result: z.void() },
+  /** Lets go of the plugin held for review under the token. */
+  'plugins:dismiss': { args: reviewTokenSchema, result: z.void() },
+  'plugins:set-enabled': { args: z.strictObject({ id: z.string(), enabled: z.boolean() }), result: z.void() },
+  'plugins:remove': { args: pluginIdSchema, result: z.void() },
 } satisfies Record<string, { args: z.ZodType; result: z.ZodType }>;
 
 /** The events the main process sends to the interface: the schema of each event's payload. */

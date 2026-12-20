@@ -6,7 +6,10 @@ import { handleCall } from './calls';
 const hostFrame = { processId: 4, routingId: 1 } as unknown as WebFrameMain;
 const otherFrame = { processId: 5, routingId: 1 } as unknown as WebFrameMain;
 
-const snapshot = { app: { revision: 0, value: { name: 'Wissel', version: '0.0.0' } } };
+const snapshot = {
+  app: { revision: 0, value: { name: 'Wissel', version: '0.0.0' } },
+  plugins: { revision: 0, value: [] },
+};
 
 function registerSnapshot() {
   const handle = vi.fn();
