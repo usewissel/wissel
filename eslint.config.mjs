@@ -32,6 +32,11 @@ const mainModuleInternals = {
   message: 'A module of the main process is imported through its index.ts, never its internals (ADR-0018).',
 };
 
+const electronAndNode = {
+  regex: '^(electron(/.*)?|node:.*)$',
+  message: 'Code that runs in the host interface, a sandboxed Chromium page, reaches neither Electron nor Node.',
+};
+
 export default defineConfig(
   config,
   {
@@ -81,13 +86,16 @@ export default defineConfig(
   {
     files: ['apps/desktop/src/renderer/**'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'preload')] }],
+      'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'preload'), electronAndNode] }],
     },
   },
   {
     files: ['apps/desktop/src/shared/**'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'preload', 'renderer')] }],
+      'no-restricted-imports': [
+        'error',
+        { patterns: [otherProcesses('main', 'preload', 'renderer'), electronAndNode] },
+      ],
     },
   },
   { ignores: ['**/out/', '**/dist/'] }
