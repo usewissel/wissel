@@ -1,22 +1,16 @@
-import { join } from 'node:path';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, protocol } from 'electron';
 
-function createWindow(): void {
-  const mainWindow = new BrowserWindow();
+import { createHostWindow, hostScheme, setUpHostSession } from './window';
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
-  } else {
-    mainWindow.loadFile(join(import.meta.dirname, '../renderer/index.html'));
-  }
-}
+protocol.registerSchemesAsPrivileged([hostScheme]);
 
 app.whenReady().then(() => {
-  createWindow();
+  setUpHostSession();
+  createHostWindow();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+      createHostWindow();
     }
   });
 });
