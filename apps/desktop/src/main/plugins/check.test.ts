@@ -1,8 +1,11 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { manifestSchema } from '@wissel/sdk/schemas';
 import { describe, expect, it } from 'vitest';
 
 import { checkPlugin } from './check';
-import { archiveFiles } from './plugin-files';
+import { archiveFiles, folderFiles } from './plugin-files';
 
 const APP_VERSION = '0.1.0';
 
@@ -192,5 +195,22 @@ describe('checkPlugin', () => {
         }
       )
     );
+  });
+
+  it('passes a plugin from a folder whose locale files sit next to a hidden file, as Finder leaves one', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'wissel-check-'));
+
+    try {
+      await mkdir(join(folder, 'locales'));
+      await writeFile(join(folder, 'manifest.json'), JSON.stringify(manifest));
+      await writeFile(join(folder, 'plugin.js'), 'export default {};');
+      await writeFile(join(folder, 'icon.png'), 'icon');
+      await writeFile(join(folder, 'locales', 'en.json'), JSON.stringify(english));
+      await writeFile(join(folder, 'locales', '.DS_Store'), '');
+
+      expect(await checkPlugin(folderFiles(folder), APP_VERSION)).toMatchObject({ ok: true });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 });

@@ -14,7 +14,10 @@ export type Resolution = { ok: true; path: string } | { ok: false; problem: stri
 /** The files of a plugin, by their paths inside it: relative paths with `/` between segments. */
 export interface PluginFiles {
   read(path: string): Promise<FileRead>;
-  /** Lists the files directly in the folder at `path`, its folders left out. */
+  /**
+   * Lists the files directly in the folder at `path`, leaving out its folders and the files whose names start with a
+   * dot, such as the `.DS_Store` that Finder leaves, which no path of a plugin can name.
+   */
   list(path: string): Promise<FolderList>;
 }
 
@@ -87,7 +90,11 @@ export function folderFiles(root: string): PluginFiles {
 
       const entries = await readdir(resolution.path, { withFileTypes: true });
 
-      return { ok: true, names: entries.filter((entry) => !entry.isDirectory()).map((entry) => entry.name) };
+      const names = entries
+        .filter((entry) => !entry.isDirectory() && !entry.name.startsWith('.'))
+        .map((entry) => entry.name);
+
+      return { ok: true, names };
     },
   };
 }
