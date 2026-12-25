@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { app, BrowserWindow, dialog, protocol } from 'electron';
 
 import { registerIpc } from './ipc';
+import { createMatching } from './matching';
 import { loadPlugins } from './plugins';
 import { openDatabase } from './storage';
 import { createHostWindow, hostScheme, setUpHostSession, showHostWindow } from './window';
@@ -33,7 +34,7 @@ if (!app.requestSingleInstanceLock()) {
       });
 
       setUpHostSession(plugins);
-      registerIpc(plugins);
+      registerIpc(plugins, createMatching(plugins));
       createHostWindow();
 
       app.on('second-instance', () => showHostWindow());

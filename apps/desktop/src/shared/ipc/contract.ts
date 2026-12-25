@@ -1,5 +1,6 @@
 import * as z from 'zod';
 
+import { isWebLink, MAX_LINK_LENGTH } from './links';
 import { installedPluginSchema, reviewOutcomeSchema } from './plugins';
 
 const revisionSchema = z.number().int().nonnegative();
@@ -25,6 +26,9 @@ const pluginIdSchema = z.strictObject({ id: z.string() });
 
 const reviewTokenSchema = z.strictObject({ token: z.string() });
 
+/** A link Wissel takes: an absolute `http:` or `https:` URL of at most `MAX_LINK_LENGTH` characters. */
+const linkSchema = z.string().max(MAX_LINK_LENGTH).refine(isWebLink, 'The link is not an http or https URL');
+
 /** The calls the interface makes to the main process: the schema of each call's argument and of its result. */
 export const calls = {
   'state:snapshot': { args: z.undefined(), result: stateSnapshotSchema },
@@ -40,6 +44,14 @@ export const calls = {
   'plugins:dismiss': { args: reviewTokenSchema, result: z.void() },
   'plugins:set-enabled': { args: z.strictObject({ id: z.string(), enabled: z.boolean() }), result: z.void() },
   'plugins:remove': { args: pluginIdSchema, result: z.void() },
+  /**
+   * The installed plugins whose match patterns fit the link, by id: those with patterns of their own first, then those
+   * for any link, each in the order they were first installed.
+   */
+  'links:match': {
+    args: z.strictObject({ url: linkSchema }),
+    result: z.object({ plugins: z.array(z.string()) }),
+  },
 } satisfies Record<string, { args: z.ZodType; result: z.ZodType }>;
 
 /** The events the main process sends to the interface: the schema of each event's payload. */
