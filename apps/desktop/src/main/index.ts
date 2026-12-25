@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog, protocol } from 'electron';
 import { registerIpc } from './ipc';
 import { createMatching } from './matching';
 import { loadPlugins } from './plugins';
+import { sandboxScheme } from './runtime';
 import { openDatabase } from './storage';
 import { createHostWindow, guardWebContents, hostScheme, setUpHostSession, showHostWindow } from './window';
 
@@ -15,7 +16,7 @@ if (!app.isPackaged) {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  protocol.registerSchemesAsPrivileged([hostScheme]);
+  protocol.registerSchemesAsPrivileged([hostScheme, sandboxScheme]);
   // Chromium resolves a name a page prefetches past every session's proxy and request filter.
   app.commandLine.appendSwitch('blink-settings', 'dnsPrefetchingEnabled=false');
   guardWebContents(app);
