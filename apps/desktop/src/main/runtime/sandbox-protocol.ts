@@ -22,6 +22,7 @@ export const SANDBOX_CONTENT_SECURITY_POLICY = [
   "connect-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
+  'sandbox allow-scripts allow-same-origin',
 ].join('; ');
 
 /**
