@@ -227,6 +227,20 @@ describe('createTestContext', () => {
       });
     });
 
+    it("a request to the user's own computer under every public site, as forbidden", async () => {
+      const everySite = createTestContext({
+        manifest: { ...manifest, permissions: { sites: ['*'] } },
+        http: () => ({}),
+      });
+
+      await expect(everySite.ctx.http.get('https://example.com/')).resolves.toMatchObject({ status: 200 });
+      await expect(everySite.ctx.http.get('http://127.0.0.1:8080/')).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'forbidden',
+      });
+      await expect(everySite.ctx.http.get('http://localhost/')).rejects.toMatchObject({ code: 'forbidden' });
+    });
+
     it('a download from a site the plugin does not declare, as forbidden', async () => {
       await expect(
         test.ctx.downloads.enqueue({ streams: [{ url: 'https://example.com/x.mp4' }], path: 'x.mp4' })

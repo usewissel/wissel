@@ -27,7 +27,8 @@ export interface TestResponse {
 export interface TestContextOptions<S> {
   /**
    * The plugin's manifest. Its settings give the defaults of `ctx.settings`, and its sites limit requests and
-   * downloads as the host limits them.
+   * downloads by host name as the host limits them. No name is resolved, so a request to a name that points into the
+   * local network, which the host refuses, passes here.
    */
   manifest?: ManifestInput;
 
