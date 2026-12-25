@@ -120,7 +120,7 @@ describe('createMatching', () => {
     expect(matching.match('https://archive.org/details/x')).toEqual(['example.archive']);
   });
 
-  it('matches against the patterns of a plugin removed and installed again, whose revisions start anew', () => {
+  it('matches against the patterns of a plugin no longer listed and then listed again at the same revision', () => {
     const { plugins, set } = installed([plugin('example.archive', ['https://archive.org/details/*'])]);
     const matching = createMatching(plugins);
 
