@@ -33,6 +33,20 @@ export function createHostWindow(): void {
   hostWindow.loadURL(pageUrl);
 }
 
+/** Brings the host window to the front, restoring it if it is minimized, or opens it if it is closed. */
+export function showHostWindow(): void {
+  if (!currentWindow) {
+    createHostWindow();
+    return;
+  }
+
+  if (currentWindow.isMinimized()) {
+    currentWindow.restore();
+  }
+
+  currentWindow.focus();
+}
+
 /** Whether `frame` is the host interface in the host window open now. */
 export function isHostFrame(frame: WebFrameMain | null): boolean {
   return isInterfaceFrame(frame, currentWindow?.webContents, pageUrl);

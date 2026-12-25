@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readdir, rm, truncate, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readdir, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
@@ -30,6 +30,19 @@ const english = { name: 'Internet Archive', description: 'Saves what archive.org
 const german = { name: 'Internet-Archiv', description: 'Speichert, was archive.org bewahrt' };
 
 const details = { name: english.name, description: english.description, version: '1.2.0' };
+
+/** Whether the tests run as root, whom the permissions of a file do not keep from reading it. */
+const runAsRoot = process.getuid?.() === 0;
+
+const unreadable = {
+  details: null,
+  status: {
+    kind: 'invalid',
+    problems: [
+      { file: null, path: null, message: expect.stringMatching(/^The plugin's files could not be read: EACCES/) },
+    ],
+  },
+};
 
 let root: string;
 
@@ -299,6 +312,37 @@ describe('loadPlugins', () => {
       },
     ]);
     expect(listPlugins(database)).toHaveLength(1);
+  });
+
+  it.skipIf(runAsRoot)('keeps a plugin from a folder whose files cannot be read, until they can again', async () => {
+    const { database, watchers, open } = setUp();
+    const plugins = await open();
+    const folder = await writeFolder('plugin');
+
+    await install(plugins, plugins.reviewFolder(folder));
+    await chmod(join(folder, 'manifest.json'), 0o000);
+    await watchers.get(folder)?.();
+
+    expect(plugins.list()).toMatchObject([unreadable]);
+    expect(listPlugins(database)).toHaveLength(1);
+
+    await chmod(join(folder, 'manifest.json'), 0o644);
+    await watchers.get(folder)?.();
+
+    expect(plugins.list()).toMatchObject([{ details, status: { kind: 'ready' } }]);
+  });
+
+  it.skipIf(runAsRoot)('starts with a plugin from a folder whose files cannot be read, telling why', async () => {
+    const { watchers, open } = setUp();
+    const plugins = await open();
+    const folder = await writeFolder('plugin');
+
+    await install(plugins, plugins.reviewFolder(folder));
+    plugins.close();
+    await chmod(join(folder, 'manifest.json'), 0o000);
+
+    expect((await open()).list()).toMatchObject([unreadable]);
+    expect(watchers.has(folder)).toBe(true);
   });
 
   it('holds back a plugin from a folder that comes to ask for more than it was granted, until the user agrees', async () => {
