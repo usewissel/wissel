@@ -40,6 +40,7 @@ if (!app.requestSingleInstanceLock()) {
       const runtime = createRuntime({
         plugins,
         openSandbox: createSandboxOpener((id) => plugins.runnable(id)?.files),
+        handlers: {},
       });
 
       setUpHostSession(plugins);

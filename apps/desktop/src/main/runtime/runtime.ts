@@ -24,9 +24,6 @@ const MAX_NAME_LENGTH = 100;
 
 const MAX_MESSAGE_LENGTH = 1000;
 
-/** The calls of the context the host carries out; every other call is refused as not available yet. */
-const handlers: CallHandlers = {};
-
 /**
  * Where a run stands: running, with the progress the plugin last reported and whether the user asked to cancel it;
  * finished, once `handle` returned; cancelled, once the plugin ended the run after the user cancelled it, or did not end
@@ -72,11 +69,15 @@ export interface Runtime {
 export interface RuntimeOptions {
   plugins: Pick<Plugins, 'runnable' | 'onChange'>;
   openSandbox: OpenSandbox;
+  /** The calls of the context the host carries out; every other call is refused as not available yet. */
+  handlers: CallHandlers;
 }
 
 interface RunEntry extends Run {
   /** The id the run has in its sandbox, once the sandbox was asked to run it. */
   id?: number;
+  /** Aborts the signal the handlers of the run's calls are given, once the run is cancelled or over. */
+  controller: AbortController;
 }
 
 /** A plugin's sandbox, from being opened until it is closed or gone. */
@@ -105,9 +106,10 @@ interface Slot {
  * its files, is closed, and the run in it stopped. A sandbox stays open between runs, and the next run of its plugin
  * opens no new one, until it has had no run in it for a minute and is closed. Every message from a sandbox is parsed
  * before the runtime acts on it, and one that does not parse is dropped; so is one from a sandbox the runtime has let
- * go, or about a run that is not the plugin's current one.
+ * go, or about a run that is not the plugin's current one. The calls of a run are carried out by `handlers` with the
+ * run's signal, which is aborted once the run is cancelled or over, its sandbox closed included.
  */
-export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime {
+export function createRuntime({ plugins, openSandbox, handlers }: RuntimeOptions): Runtime {
   const runs = new Map<string, RunEntry>();
   const slots = new Map<string, Slot>();
   const closing = new Map<string, Promise<void>>();
@@ -151,8 +153,8 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
   }
 
   /**
-   * Ends the run of the plugin `plugin` with `status`, if it is running; from then on, the plugin's sandbox, if it
-   * stays open, waits for its next run until it has been idle for too long.
+   * Ends the run of the plugin `plugin` with `status`, if it is running, and aborts its signal; from then on, the
+   * plugin's sandbox, if it stays open, waits for its next run until it has been idle for too long.
    */
   function end(plugin: string, status: EndStatus): void {
     const run = runs.get(plugin);
@@ -162,6 +164,7 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
     }
 
     runs.set(plugin, { ...run, status });
+    run.controller.abort();
     notify();
 
     const slot = slots.get(plugin);
@@ -297,7 +300,10 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
         release(slot, { kind: 'failed', error: clipped(message.error) });
       }
     } else if (message.type === 'call') {
-      void answerCall(message, isLive(plugin, message.run), handlers).then((result) => {
+      const run = runs.get(plugin);
+      const callRun = run && isLive(plugin, message.run) ? { plugin, signal: run.controller.signal } : undefined;
+
+      void answerCall(message, callRun, handlers).then((result) => {
         if (slots.get(plugin) === slot) {
           slot.sandbox?.post(result);
         }
@@ -346,7 +352,12 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
       }
 
       runs.delete(id);
-      runs.set(id, { plugin: id, url, status: { kind: 'running', progress: null, cancelling: false } });
+      runs.set(id, {
+        plugin: id,
+        url,
+        status: { kind: 'running', progress: null, cancelling: false },
+        controller: new AbortController(),
+      });
       notify();
 
       const slot = slots.get(id);
@@ -372,6 +383,7 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
       }
 
       runs.set(id, { ...run, status: { ...run.status, cancelling: true } });
+      run.controller.abort();
       notify();
       slot.sandbox.post({ type: 'cancel', run: run.id });
       slot.cancelTimer = setTimeout(() => release(slot, { kind: 'cancelled' }), CANCEL_TIMEOUT);
