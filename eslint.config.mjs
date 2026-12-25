@@ -159,5 +159,5 @@ export default defineConfig(
       ],
     },
   },
-  { ignores: ['**/out/', '**/dist/'] }
+  { ignores: ['**/out/', '**/dist/', '.tmp/'] }
 );
