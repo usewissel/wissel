@@ -156,7 +156,7 @@ describe('loadPlugins', () => {
         details,
         source: { kind: 'archive', file: 'archive.wissel' },
         replaces: null,
-        permissions: { sites: [{ value: 'archive.org', added: false }], signIn: [], tools: [] },
+        permissions: { sites: [{ value: 'archive.org', added: false }], localSites: [], signIn: [], tools: [] },
       },
     });
     expect(listPlugins(database)).toEqual([]);

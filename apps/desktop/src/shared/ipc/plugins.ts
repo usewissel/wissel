@@ -58,9 +58,13 @@ const reviewSchema = z.object({
   ]),
   /** The installed plugin with the same id, which installing this one replaces. */
   replaces: z.object({ version: z.string(), source: z.enum(['archive', 'folder']), older: z.boolean() }).nullable(),
-  /** The permissions the plugin asks for; a site of `*` stands for every public site. */
+  /**
+   * The permissions the plugin asks for: its sites on the user's own computer or in the local network apart, in
+   * `localSites`; a site of `*` stands for every public site.
+   */
   permissions: z.object({
     sites: z.array(markedPermissionSchema),
+    localSites: z.array(markedPermissionSchema),
     signIn: z.array(markedPermissionSchema),
     tools: z.array(markedPermissionSchema),
   }),

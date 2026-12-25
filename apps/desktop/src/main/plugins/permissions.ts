@@ -1,4 +1,4 @@
-import { sitesCover } from '@wissel/sdk/schemas';
+import { isLocalSite, sitesCover } from '@wissel/sdk/schemas';
 
 import type { Permissions } from './registry';
 
@@ -8,9 +8,13 @@ export interface MarkedPermission {
   added: boolean;
 }
 
-/** The permissions a plugin asks for, each marked as added if the user has not granted it before. */
+/**
+ * The permissions a plugin asks for, each marked as added if the user has not granted it before. Its sites are split
+ * in two: `localSites` holds those on the user's own computer or in the local network, `sites` all the others.
+ */
 export interface MarkedPermissions {
   sites: MarkedPermission[];
+  localSites: MarkedPermission[];
   signIn: MarkedPermission[];
   tools: MarkedPermission[];
 }
@@ -21,11 +25,14 @@ export interface MarkedPermissions {
  * is added when nothing was granted before, as for a plugin not yet installed.
  */
 export function markPermissions(granted: Permissions | undefined, requested: Permissions): MarkedPermissions {
+  const sites = requested.sites.map((site) => ({
+    value: site,
+    added: granted !== undefined && !sitesCover(granted.sites, site),
+  }));
+
   return {
-    sites: requested.sites.map((site) => ({
-      value: site,
-      added: granted !== undefined && !sitesCover(granted.sites, site),
-    })),
+    sites: sites.filter(({ value }) => !isLocalSite(value)),
+    localSites: sites.filter(({ value }) => isLocalSite(value)),
     signIn: requested.signIn.map(({ url }) => ({
       value: url,
       added: granted !== undefined && !granted.signIn.some((page) => page.url === url),
@@ -39,7 +46,7 @@ export function markPermissions(granted: Permissions | undefined, requested: Per
 
 /** Whether `requested` asks for a permission that `granted` does not cover. */
 export function asksForMore(granted: Permissions, requested: Permissions): boolean {
-  const { sites, signIn, tools } = markPermissions(granted, requested);
+  const { sites, localSites, signIn, tools } = markPermissions(granted, requested);
 
-  return [...sites, ...signIn, ...tools].some((permission) => permission.added);
+  return [...sites, ...localSites, ...signIn, ...tools].some((permission) => permission.added);
 }

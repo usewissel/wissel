@@ -86,11 +86,20 @@ function PluginReview({ review, onClose }: { review: Review; onClose: () => void
           {t('home.plugins.review.older')}
         </Text>
       )}
-      <Permissions
-        title={t('home.plugins.review.sites')}
-        permissions={sites}
-        empty={t('home.plugins.review.noSites')}
-      />
+      {(sites.length > 0 || permissions.localSites.length === 0) && (
+        <Permissions
+          title={t('home.plugins.review.sites')}
+          permissions={sites}
+          empty={t('home.plugins.review.noSites')}
+        />
+      )}
+      {permissions.localSites.length > 0 && (
+        <Permissions
+          title={t('home.plugins.review.localSites')}
+          warning={t('home.plugins.review.localWarning')}
+          permissions={permissions.localSites}
+        />
+      )}
       {permissions.signIn.length > 0 && (
         <Permissions title={t('home.plugins.review.signIn')} permissions={permissions.signIn} />
       )}
@@ -119,9 +128,11 @@ interface PermissionsProps {
   permissions: Review['permissions']['sites'];
   /** What to tell when the plugin asks for none. */
   empty?: string;
+  /** What to warn the user of about these permissions. */
+  warning?: string;
 }
 
-function Permissions({ title, permissions, empty }: PermissionsProps) {
+function Permissions({ title, permissions, empty, warning }: PermissionsProps) {
   const { t } = useTranslation();
 
   return (
@@ -129,6 +140,11 @@ function Permissions({ title, permissions, empty }: PermissionsProps) {
       <Heading tag="h3" size="2xs">
         {title}
       </Heading>
+      {warning !== undefined && (
+        <Text size="s" color="warning">
+          {warning}
+        </Text>
+      )}
       {permissions.length === 0 ? (
         <Text size="s" color="secondary">
           {empty}
