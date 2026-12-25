@@ -18,7 +18,7 @@ const mainModuleImports = {
   plugins: ['storage'],
   postprocess: [],
   runtime: ['plugins'],
-  sessions: [],
+  sessions: ['plugins'],
   settings: [],
   storage: [],
   window: [],

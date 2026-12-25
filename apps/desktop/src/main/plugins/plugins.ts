@@ -57,13 +57,15 @@ export interface PluginPatterns {
   matches: readonly string[];
 }
 
-/** An installed plugin that may run: its code, among its files as they read at `revision`. */
+/** An installed plugin that may run: its code, among its files as they read at `revision`, and the sites it may reach. */
 export interface RunnablePlugin {
   id: string;
   revision: number;
   /** The path of the plugin's code among its files. */
   main: string;
   files: PluginFiles;
+  /** The sites its manifest declares, which the user has granted. */
+  sites: readonly string[];
 }
 
 /** The icon of a plugin: its bytes and their content type. */
@@ -294,7 +296,9 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
         return undefined;
       }
 
-      return { id, revision: entry.revision, main: entry.check.plugin.manifest.main, files: entry.files };
+      const { main, permissions } = entry.check.plugin.manifest;
+
+      return { id, revision: entry.revision, main, files: entry.files, sites: permissions.sites };
     },
     onChange(listener) {
       listeners.add(listener);

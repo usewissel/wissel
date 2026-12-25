@@ -69,7 +69,7 @@ function setUp(options: { closeWith?: () => Promise<void>; failOpen?: boolean; h
       if (revision === undefined) {
         runnable.delete(id);
       } else {
-        runnable.set(id, { id, revision, main: 'plugin.js', files: {} as PluginFiles });
+        runnable.set(id, { id, revision, main: 'plugin.js', files: {} as PluginFiles, sites: [] });
       }
 
       for (const listener of listeners) {

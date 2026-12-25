@@ -580,7 +580,7 @@ describe('loadPlugins', () => {
     const runnable = plugins.runnable(ID);
     const code = await runnable?.files.read('plugin.js');
 
-    expect(runnable).toMatchObject({ id: ID, revision: 1, main: 'plugin.js' });
+    expect(runnable).toMatchObject({ id: ID, revision: 1, main: 'plugin.js', sites: ['archive.org'] });
     expect(code?.ok && new TextDecoder().decode(code.bytes)).toBe('export default {};');
 
     await plugins.setEnabled(ID, false);

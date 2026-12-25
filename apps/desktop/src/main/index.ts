@@ -5,6 +5,7 @@ import { registerIpc } from './ipc';
 import { createMatching } from './matching';
 import { loadPlugins } from './plugins';
 import { createRuntime, createSandboxOpener, sandboxScheme } from './runtime';
+import { createPluginSessions } from './sessions';
 import { openDatabase } from './storage';
 import { createHostWindow, guardWebContents, hostScheme, setUpHostSession, showHostWindow } from './window';
 
@@ -36,6 +37,8 @@ if (!app.requestSingleInstanceLock()) {
         plugins.close();
         database.close();
       });
+
+      await createPluginSessions({ plugins, languages: app.getPreferredSystemLanguages() });
 
       const runtime = createRuntime({
         plugins,
