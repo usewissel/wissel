@@ -168,18 +168,57 @@ describe('manifestSchema', () => {
       expect(issuesOf(withPermissions({ sites: ['archive.org', '*.archive.org', 'xn--80aswg.xn--p1ai'] }))).toEqual([]);
     });
 
-    it.each(['Archive.org', '*.org', 'localhost', '127.0.0.1', 'https://archive.org', 'archive.org:8080'])(
-      'refuses the site %j',
-      (site) => {
-        expect(issuesOf(withPermissions({ sites: [site], signIn: [] }))).toMatchObject([
-          { path: ['permissions', 'sites', 0] },
-        ]);
-      }
-    );
+    it('accepts localhost and IP addresses, local and public', () => {
+      const sites = ['localhost', '127.0.0.1', '192.168.1.10', '8.8.8.8', '[::1]', '[fd00::1]', '[2606:4700::1111]'];
 
-    it('refuses * next to other sites', () => {
-      expect(issuesOf(withPermissions({ sites: ['*', 'archive.org'] }))).toMatchObject([
-        { path: ['permissions', 'sites'], message: '* stands for everything and must be the only entry' },
+      expect(issuesOf(withPermissions({ sites, signIn: [] }))).toEqual([]);
+    });
+
+    it.each([
+      'Archive.org',
+      '*.org',
+      'https://archive.org',
+      'archive.org:8080',
+      'LOCALHOST',
+      '127.1',
+      '010.0.0.1',
+      '256.0.0.1',
+      '::1',
+      '[::1]:80',
+      '[]',
+      '[127.0.0.1]',
+    ])('refuses the site %j', (site) => {
+      expect(issuesOf(withPermissions({ sites: [site], signIn: [] }))).toMatchObject([
+        { path: ['permissions', 'sites', 0] },
+      ]);
+    });
+
+    it('refuses an IPv6 address not written as a URL writes it', () => {
+      expect(issuesOf(withPermissions({ sites: ['[0:0::1]'], signIn: [] }))).toMatchObject([
+        { path: ['permissions', 'sites', 0], message: 'A URL writes this address as [::1]' },
+      ]);
+    });
+
+    it.each(['foo.localhost', '*.foo.localhost'])('refuses the name under localhost %j', (site) => {
+      expect(issuesOf(withPermissions({ sites: [site], signIn: [] }))).toMatchObject([
+        {
+          path: ['permissions', 'sites', 0],
+          message: "A name under localhost is the user's own computer, which the sites declare as localhost",
+        },
+      ]);
+    });
+
+    it('accepts localhost and local addresses next to *', () => {
+      expect(issuesOf(withPermissions({ sites: ['*', 'localhost', '192.168.1.10', '[::1]'] }))).toEqual([]);
+    });
+
+    it('refuses a name or a public address next to *', () => {
+      const message =
+        '* stands for every public site; only localhost and addresses outside the public internet may stand beside it';
+
+      expect(issuesOf(withPermissions({ sites: ['*', 'archive.org', 'localhost', '8.8.8.8'] }))).toMatchObject([
+        { path: ['permissions', 'sites', 1], message },
+        { path: ['permissions', 'sites', 3], message },
       ]);
     });
 

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostMessage } from '../../shared/sandbox/messages';
 import type { PluginFiles, RunnablePlugin } from '../plugins';
 
+import type { CallHandlers, CallRun } from './calls';
 import { createRuntime } from './runtime';
 import type { OpenSandbox, SandboxEvents } from './sandbox-window';
 
@@ -19,9 +20,9 @@ interface FakeSandbox {
 
 /**
  * A runtime over installed plugins the test sets, in sandboxes the test plays. `closeWith` gives what closing a
- * sandbox resolves with; `failOpen` has opening a sandbox fail.
+ * sandbox resolves with; `failOpen` has opening a sandbox fail; `handlers` carry out the calls of the context.
  */
-function setUp(options: { closeWith?: () => Promise<void>; failOpen?: boolean } = {}) {
+function setUp(options: { closeWith?: () => Promise<void>; failOpen?: boolean; handlers?: CallHandlers } = {}) {
   const runnable = new Map<string, RunnablePlugin>();
   const listeners = new Set<() => void>();
   const opened: FakeSandbox[] = [];
@@ -53,6 +54,7 @@ function setUp(options: { closeWith?: () => Promise<void>; failOpen?: boolean } 
       },
     },
     openSandbox,
+    handlers: options.handlers ?? {},
   });
   const changes = vi.fn();
 
@@ -67,7 +69,7 @@ function setUp(options: { closeWith?: () => Promise<void>; failOpen?: boolean } 
       if (revision === undefined) {
         runnable.delete(id);
       } else {
-        runnable.set(id, { id, revision, main: 'plugin.js', files: {} as PluginFiles });
+        runnable.set(id, { id, revision, main: 'plugin.js', files: {} as PluginFiles, sites: [] });
       }
 
       for (const listener of listeners) {
@@ -302,6 +304,94 @@ describe('createRuntime', () => {
       },
       { type: 'result', call: 1, ok: false, error: { name: 'AbortError', message: 'The run of this call is over' } },
     ]);
+  });
+
+  describe('the signal of a run', () => {
+    /** Handlers whose `storage.keys` keeps the run it was given and settles only once its signal is aborted. */
+    function hanging() {
+      const runs: CallRun[] = [];
+      const handlers: CallHandlers = {
+        'storage.keys': (_args, run) => {
+          runs.push(run);
+
+          return new Promise((_, reject) => {
+            run.signal.addEventListener('abort', () => reject(new Error('The request was aborted')));
+          });
+        },
+      };
+
+      return { runs, handlers };
+    }
+
+    function callKeys(sandbox: FakeSandbox, run = 1, call = 0): void {
+      sandbox.events.message({ type: 'call', run, call, name: 'storage.keys', args: undefined });
+    }
+
+    it("hands a call's handler the plugin and the signal of its run", async () => {
+      const { runs, handlers } = hanging();
+      const { sandbox } = await running({ handlers });
+
+      callKeys(sandbox);
+      await settle();
+
+      expect(runs).toHaveLength(1);
+      expect(runs[0].plugin).toBe(ID);
+      expect(runs[0].signal.aborted).toBe(false);
+    });
+
+    it('aborts it once the run is over, and answers the call it stopped as aborted', async () => {
+      const { runs, handlers } = hanging();
+      const { sandbox } = await running({ handlers });
+
+      callKeys(sandbox);
+      await settle();
+      sandbox.events.message({ type: 'returned', run: 1 });
+      await settle();
+
+      expect(runs[0].signal.aborted).toBe(true);
+      expect(sandbox.posted.at(-1)).toEqual({
+        type: 'result',
+        call: 0,
+        ok: false,
+        error: { name: 'AbortError', message: 'The run of this call is over' },
+      });
+    });
+
+    it('aborts it as soon as the user cancels the run, before the plugin ends it', async () => {
+      const { runs, handlers } = hanging();
+      const { runtime, sandbox } = await running({ handlers });
+
+      callKeys(sandbox);
+      await settle();
+      runtime.cancel(ID);
+
+      expect(runtime.runs()[0].status).toMatchObject({ kind: 'running', cancelling: true });
+      expect(runs[0].signal.aborted).toBe(true);
+    });
+
+    it('aborts it when the plugin changes and its sandbox is closed', async () => {
+      const { runs, handlers } = hanging();
+      const { sandbox, set } = await running({ handlers });
+
+      callKeys(sandbox);
+      await settle();
+      set(ID, 2);
+
+      expect(runs[0].signal.aborted).toBe(true);
+    });
+
+    it("gives the plugin's next run a signal of its own", async () => {
+      const { runs, handlers } = hanging();
+      const { runtime, sandbox } = await running({ handlers });
+
+      sandbox.events.message({ type: 'returned', run: 1 });
+      runtime.start(ID, URL);
+      callKeys(sandbox, 2);
+      await settle();
+
+      expect(runs).toHaveLength(1);
+      expect(runs[0].signal.aborted).toBe(false);
+    });
   });
 
   it('drops a message that does not parse, or that is about another run than the current one', async () => {

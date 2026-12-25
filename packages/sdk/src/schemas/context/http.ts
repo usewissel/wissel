@@ -19,6 +19,11 @@ const FORBIDDEN_HEADERS = new Set([
 
 const FORBIDDEN_HEADER_PREFIX = 'proxy-';
 
+/** The most a body of `ctx.http` holds, in bytes, a request's and a response's alike: 16 MiB. */
+export const MAX_HTTP_BODY_BYTES = 16 * 2 ** 20;
+
+const encoder = new TextEncoder();
+
 /**
  * The headers a plugin sets on a request or a stream: names are tokens, values hold no control character, and no
  * name repeats in another case. A plugin may not set `Cookie`, since the cookies of a request are its session's
@@ -44,7 +49,10 @@ export const headersSchema = z
     addRepeatIssues(lowerCaseNames, ctx, (index) => [names[index]]);
   });
 
-/** A request a plugin asks the host to make in its session (`ctx.http`). */
+/**
+ * A request a plugin asks the host to make in its session (`ctx.http`). Its body, text counted in UTF-8, holds at most
+ * `MAX_HTTP_BODY_BYTES`.
+ */
 export const httpRequestSchema = z
   .strictObject({
     url: httpUrlSchema,
@@ -57,6 +65,10 @@ export const httpRequestSchema = z
 
     if (request.body !== undefined && (method === 'GET' || method === 'HEAD')) {
       ctx.addIssue({ code: 'custom', message: `A ${method} request has no body`, path: ['body'] });
+    }
+
+    if (request.body !== undefined && byteLength(request.body) > MAX_HTTP_BODY_BYTES) {
+      ctx.addIssue({ code: 'custom', message: 'A request carries a body of at most 16 MiB', path: ['body'] });
     }
   });
 
@@ -79,3 +91,7 @@ export type HttpRequest = z.infer<typeof httpRequestSchema>;
 
 /** The response to a request as the host hands it over: data only. */
 export type HttpResponseData = z.infer<typeof httpResponseSchema>;
+
+function byteLength(body: string | Uint8Array): number {
+  return typeof body === 'string' ? encoder.encode(body).byteLength : body.byteLength;
+}

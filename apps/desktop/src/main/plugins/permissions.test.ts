@@ -16,6 +16,7 @@ describe('markPermissions', () => {
         { value: 'archive.org', added: false },
         { value: '*.archive.org', added: false },
       ],
+      localSites: [],
       signIn: [{ value: 'https://archive.org/account/login', added: false }],
       tools: [],
     });
@@ -34,6 +35,7 @@ describe('markPermissions', () => {
         { value: 'media.archive.org', added: false },
         { value: 'example.com', added: true },
       ],
+      localSites: [],
       signIn: [
         { value: 'https://archive.org/account/login', added: false },
         { value: 'https://archive.org/sso', added: true },
@@ -47,6 +49,32 @@ describe('markPermissions', () => {
       { value: '*', added: true },
     ]);
   });
+
+  it('puts the sites on the computer and in the local network apart, in the order they are declared', () => {
+    const requested: Permissions = { sites: ['*', 'localhost', '192.168.1.10', '[::1]'], signIn: [], tools: [] };
+
+    expect(markPermissions(undefined, requested)).toMatchObject({
+      sites: [{ value: '*', added: false }],
+      localSites: [
+        { value: 'localhost', added: false },
+        { value: '192.168.1.10', added: false },
+        { value: '[::1]', added: false },
+      ],
+    });
+  });
+
+  it('marks a local site as added unless it was granted itself, since * covers none', () => {
+    const everySite: Permissions = { sites: ['*', 'localhost'], signIn: [], tools: [] };
+    const requested: Permissions = { sites: ['*', 'localhost', '192.168.1.10'], signIn: [], tools: [] };
+
+    expect(markPermissions(everySite, requested)).toMatchObject({
+      sites: [{ value: '*', added: false }],
+      localSites: [
+        { value: 'localhost', added: false },
+        { value: '192.168.1.10', added: true },
+      ],
+    });
+  });
 });
 
 describe('asksForMore', () => {
@@ -55,5 +83,6 @@ describe('asksForMore', () => {
     expect(asksForMore(granted, { ...granted, sites: ['archive.org'] })).toBe(false);
     expect(asksForMore(granted, { ...granted, tools: ['ffmpeg'] })).toBe(true);
     expect(asksForMore(granted, { ...granted, sites: ['*'] })).toBe(true);
+    expect(asksForMore({ ...granted, sites: ['*'] }, { ...granted, sites: ['*', 'localhost'] })).toBe(true);
   });
 });

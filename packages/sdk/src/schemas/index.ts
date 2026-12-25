@@ -8,14 +8,15 @@ export type {
   ContextCallResult,
 } from './context/calls.js';
 export { downloadRequestSchema, itemKeySchema, streamSchema } from './context/downloads.js';
-export { headersSchema, httpRequestSchema, httpResponseSchema } from './context/http.js';
+export { headersSchema, httpRequestSchema, httpResponseSchema, MAX_HTTP_BODY_BYTES } from './context/http.js';
 export { localeFileSchema } from './manifest/locale.js';
 export { manifestSchema, pluginIdSchema } from './manifest/manifest.js';
 export { progressSchema } from './context/progress.js';
 export { settingsValuesSchema } from './manifest/settings.js';
 export { jsonValueSchema, storageKeySchema } from './context/storage.js';
 export { choiceOptionSchema, chooseRequestSchema, chooseResultSchema } from './context/ui.js';
+export { isPublicAddress } from '../rules/addresses.js';
 export { relativePathProblem } from '../rules/paths.js';
-export { sitesAllow, sitesCover } from '../rules/sites.js';
+export { isLocalSite, sitesAllow, sitesAllowAddress, sitesCover } from '../rules/sites.js';
 export { textKeys } from '../rules/texts.js';
 export { apiVersionAllows } from '../rules/versions.js';

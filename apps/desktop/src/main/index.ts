@@ -5,6 +5,7 @@ import { registerIpc } from './ipc';
 import { createMatching } from './matching';
 import { loadPlugins } from './plugins';
 import { createRuntime, createSandboxOpener, sandboxScheme } from './runtime';
+import { createPluginSessions } from './sessions';
 import { openDatabase } from './storage';
 import { createHostWindow, guardWebContents, hostScheme, setUpHostSession, showHostWindow } from './window';
 
@@ -37,9 +38,13 @@ if (!app.requestSingleInstanceLock()) {
         database.close();
       });
 
+      const sessions = await createPluginSessions({ plugins, languages: app.getPreferredSystemLanguages() });
       const runtime = createRuntime({
         plugins,
         openSandbox: createSandboxOpener((id) => plugins.runnable(id)?.files),
+        handlers: {
+          'http.request': (request, { plugin, signal }) => sessions.request(plugin, request, signal),
+        },
       });
 
       setUpHostSession(plugins);

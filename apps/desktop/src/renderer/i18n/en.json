@@ -49,6 +49,8 @@
         "sites": "Sites it can reach",
         "everySite": "Every public site",
         "noSites": "No sites",
+        "localSites": "On this computer and your local network",
+        "localWarning": "It can reach services on this computer and devices on your network, such as a router or a printer.",
         "signIn": "Pages it signs in on",
         "tools": "Tools it uses",
         "new": "New",

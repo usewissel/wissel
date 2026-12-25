@@ -1,6 +1,14 @@
 import * as z from 'zod';
 
-import { EVERY_SITE, SITE_PATTERN, sitesAllow } from '../../rules/sites.js';
+import {
+  ADDRESS_SITE_PATTERN,
+  EVERY_SITE,
+  isLocalSite,
+  LOCALHOST,
+  SITE_PATTERN,
+  siteProblem,
+  sitesAllow,
+} from '../../rules/sites.js';
 import { API_VERSION_PATTERN } from '../../rules/versions.js';
 import { addRepeatIssues, httpsUrlSchema, relativePathSchema } from '../common.js';
 
@@ -51,13 +59,29 @@ export const matchPatternSchema = z.string().superRefine((pattern, ctx) => {
   }
 });
 
-/** A site a plugin may reach, or `*` for every site. */
-export const siteSchema = z.union([z.literal(EVERY_SITE), z.string().max(253).regex(SITE_PATTERN)]);
+/**
+ * A site a plugin may reach: `*` for every public site, a host name, `localhost` for the user's own computer, or an
+ * IP address as `URL` writes it.
+ */
+export const siteSchema = z
+  .union([
+    z.literal(EVERY_SITE),
+    z.literal(LOCALHOST),
+    z.string().regex(ADDRESS_SITE_PATTERN),
+    z.string().max(253).regex(SITE_PATTERN),
+  ])
+  .superRefine((site, ctx) => {
+    const problem = siteProblem(site);
+
+    if (problem) {
+      ctx.addIssue({ code: 'custom', message: problem });
+    }
+  });
 
 const permissionsSchema = z
   .strictObject({
     sites: z.array(siteSchema).superRefine((sites, ctx) => {
-      addWildcardNotAloneIssue(sites, EVERY_SITE, ctx);
+      addPublicNextToEverySiteIssues(sites, ctx);
       addRepeatIssues(sites, ctx, (index) => [index]);
     }),
     signIn: z.array(z.strictObject({ url: httpsUrlSchema })).default([]),
@@ -110,6 +134,23 @@ export type Manifest = z.output<typeof manifestSchema>;
 
 /** A manifest as its author writes it. */
 export type ManifestInput = z.input<typeof manifestSchema>;
+
+/** Adds an issue for every site next to `*` that `*` covers: only sites that are not public may stand beside it. */
+function addPublicNextToEverySiteIssues(sites: readonly string[], ctx: z.RefinementCtx): void {
+  if (!sites.includes(EVERY_SITE)) {
+    return;
+  }
+
+  sites.forEach((site, index) => {
+    if (site !== EVERY_SITE && !isLocalSite(site)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `${EVERY_SITE} stands for every public site; only ${LOCALHOST} and addresses outside the public internet may stand beside it`,
+        path: [index],
+      });
+    }
+  });
+}
 
 function addWildcardNotAloneIssue(entries: readonly string[], wildcard: string, ctx: z.RefinementCtx): void {
   if (entries.length > 1 && entries.includes(wildcard)) {

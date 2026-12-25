@@ -18,7 +18,7 @@ const mainModuleImports = {
   plugins: ['storage'],
   postprocess: [],
   runtime: ['plugins'],
-  sessions: [],
+  sessions: ['plugins'],
   settings: [],
   storage: [],
   window: [],
@@ -159,5 +159,5 @@ export default defineConfig(
       ],
     },
   },
-  { ignores: ['**/out/', '**/dist/'] }
+  { ignores: ['**/out/', '**/dist/', '.tmp/'] }
 );

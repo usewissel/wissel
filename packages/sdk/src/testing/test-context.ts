@@ -7,7 +7,7 @@ import { sitesAllow } from '../rules/sites.js';
 import { parseContextCall } from '../schemas/context/calls.js';
 import type { ContextCallArgs, ContextCallName } from '../schemas/context/calls.js';
 import type { DownloadRequest } from '../schemas/context/downloads.js';
-import { httpResponseSchema } from '../schemas/context/http.js';
+import { httpResponseSchema, MAX_HTTP_BODY_BYTES } from '../schemas/context/http.js';
 import type { HttpRequest } from '../schemas/context/http.js';
 import type { Progress } from '../schemas/context/progress.js';
 import type { JsonValue } from '../schemas/context/storage.js';
@@ -27,7 +27,8 @@ export interface TestResponse {
 export interface TestContextOptions<S> {
   /**
    * The plugin's manifest. Its settings give the defaults of `ctx.settings`, and its sites limit requests and
-   * downloads as the host limits them.
+   * downloads by host name as the host limits them. No name is resolved, so a request to a name that points into the
+   * local network, which the host refuses, passes here.
    */
   manifest?: ManifestInput;
 
@@ -37,7 +38,10 @@ export interface TestContextOptions<S> {
   /** What the plugin's storage holds when the call starts. */
   storage?: Record<string, JsonValue>;
 
-  /** Answers the plugin's requests, in place of the sites. */
+  /**
+   * Answers the plugin's requests, in place of the sites. A response with a body larger than 16 MiB is refused as
+   * `too-large`, as the host refuses it.
+   */
   http?: (request: HttpRequest) => TestResponse | Promise<TestResponse>;
 
   /** Plays the user at the picker: the id of the option to choose, or `null` to dismiss it. */
@@ -207,7 +211,16 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
         throw new Error('ctx.http.request was called, but the test context was given no http');
       }
 
-      return toHttpResponse(toResponseData(await options.http(parsed), parsed.url));
+      const data = toResponseData(await options.http(parsed), parsed.url);
+
+      if (data.body.byteLength > MAX_HTTP_BODY_BYTES) {
+        throw createHostError({
+          code: 'too-large',
+          message: `ctx.http.request was refused: the response of ${parsed.url} is larger than 16 MiB, the most ctx.http hands to a plugin; a file this large is a download`,
+        });
+      }
+
+      return toHttpResponse(data);
     });
   }
 
