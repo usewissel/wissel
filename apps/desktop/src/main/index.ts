@@ -38,12 +38,13 @@ if (!app.requestSingleInstanceLock()) {
         database.close();
       });
 
-      await createPluginSessions({ plugins, languages: app.getPreferredSystemLanguages() });
-
+      const sessions = await createPluginSessions({ plugins, languages: app.getPreferredSystemLanguages() });
       const runtime = createRuntime({
         plugins,
         openSandbox: createSandboxOpener((id) => plugins.runnable(id)?.files),
-        handlers: {},
+        handlers: {
+          'http.request': (request, { plugin, signal }) => sessions.request(plugin, request, signal),
+        },
       });
 
       setUpHostSession(plugins);
