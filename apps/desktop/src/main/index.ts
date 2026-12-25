@@ -5,7 +5,7 @@ import { registerIpc } from './ipc';
 import { createMatching } from './matching';
 import { loadPlugins } from './plugins';
 import { openDatabase } from './storage';
-import { createHostWindow, hostScheme, setUpHostSession, showHostWindow } from './window';
+import { createHostWindow, guardWebContents, hostScheme, setUpHostSession, showHostWindow } from './window';
 
 if (!app.isPackaged) {
   app.setPath('userData', join(app.getPath('appData'), 'Wissel Dev'));
@@ -16,6 +16,9 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   protocol.registerSchemesAsPrivileged([hostScheme]);
+  // Chromium resolves a name a page prefetches past every session's proxy and request filter.
+  app.commandLine.appendSwitch('blink-settings', 'dnsPrefetchingEnabled=false');
+  guardWebContents(app);
 
   app
     .whenReady()

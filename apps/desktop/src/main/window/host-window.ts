@@ -10,8 +10,9 @@ const pageUrl = app.isPackaged ? HOST_PAGE_URL : process.env.ELECTRON_RENDERER_U
 let currentWindow: BrowserWindow | undefined;
 
 /**
- * Opens the window of the host interface: a sandboxed renderer with context isolation and no Node, which opens no
- * window of its own and never leaves its page. In development it loads the page from the dev server.
+ * Opens the window of the host interface: a sandboxed renderer with context isolation and no Node, which, as every
+ * window that `guardWebContents` guards, opens no window of its own and never leaves its page. In development it loads
+ * the page from the dev server.
  */
 export function createHostWindow(): void {
   const hostWindow = new BrowserWindow({
@@ -28,8 +29,6 @@ export function createHostWindow(): void {
     currentWindow = undefined;
   });
 
-  hostWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  hostWindow.webContents.on('will-navigate', (event) => event.preventDefault());
   hostWindow.loadURL(pageUrl);
 }
 
