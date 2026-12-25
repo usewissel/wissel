@@ -8,7 +8,7 @@ export type {
   ContextCallResult,
 } from './context/calls.js';
 export { downloadRequestSchema, itemKeySchema, streamSchema } from './context/downloads.js';
-export { headersSchema, httpRequestSchema, httpResponseSchema } from './context/http.js';
+export { headersSchema, httpRequestSchema, httpResponseSchema, MAX_HTTP_BODY_BYTES } from './context/http.js';
 export { localeFileSchema } from './manifest/locale.js';
 export { manifestSchema, pluginIdSchema } from './manifest/manifest.js';
 export { progressSchema } from './context/progress.js';

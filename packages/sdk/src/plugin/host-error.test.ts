@@ -22,9 +22,12 @@ describe('createHostError', () => {
 });
 
 describe('isHostError', () => {
-  it.each(['invalid', 'forbidden', 'network', 'internal'] as const)('tells a refusal with the code %j', (code) => {
-    expect(isHostError(createHostError({ code, message: 'Refused' }))).toBe(true);
-  });
+  it.each(['invalid', 'forbidden', 'network', 'too-large', 'internal'] as const)(
+    'tells a refusal with the code %j',
+    (code) => {
+      expect(isHostError(createHostError({ code, message: 'Refused' }))).toBe(true);
+    }
+  );
 
   it('tells a refusal built elsewhere by its name and code', () => {
     expect(isHostError({ name: 'HostError', code: 'forbidden', message: 'Refused' })).toBe(true);
@@ -50,7 +53,7 @@ describe('isHostError', () => {
 });
 
 describe('isHostErrorCode', () => {
-  it.each(['invalid', 'forbidden', 'network', 'internal'])('knows %j', (code) => {
+  it.each(['invalid', 'forbidden', 'network', 'too-large', 'internal'])('knows %j', (code) => {
     expect(isHostErrorCode(code)).toBe(true);
   });
 

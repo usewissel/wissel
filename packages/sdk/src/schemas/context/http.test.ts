@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { headersSchema, httpRequestSchema, httpResponseSchema } from './http.js';
+import { headersSchema, httpRequestSchema, httpResponseSchema, MAX_HTTP_BODY_BYTES } from './http.js';
 
 describe('headersSchema', () => {
   it('accepts the headers a site checks, a User-Agent of its own included', () => {
@@ -83,6 +83,17 @@ describe('httpRequestSchema', () => {
     expect(httpRequestSchema.safeParse({ url: 'https://a.org/', method, body: 'x' }).error?.issues).toMatchObject([
       { path: ['body'] },
     ]);
+  });
+
+  it('accepts a body of 16 MiB and refuses a larger one, counting text in UTF-8', () => {
+    const post = (body: string | Uint8Array) =>
+      httpRequestSchema.safeParse({ url: 'https://a.org/', method: 'POST', body });
+    const issue = { path: ['body'], message: 'A request carries a body of at most 16 MiB' };
+
+    expect(post(new Uint8Array(MAX_HTTP_BODY_BYTES)).success).toBe(true);
+    expect(post(new Uint8Array(MAX_HTTP_BODY_BYTES + 1)).error?.issues).toMatchObject([issue]);
+    expect(post('a'.repeat(MAX_HTTP_BODY_BYTES)).success).toBe(true);
+    expect(post('é'.repeat(MAX_HTTP_BODY_BYTES / 2 + 1)).error?.issues).toMatchObject([issue]);
   });
 
   it('refuses a body that is neither text nor bytes', () => {

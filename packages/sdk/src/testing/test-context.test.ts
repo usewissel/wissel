@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createHostError } from '../plugin/host-error.js';
 import { definePlugin } from '../plugin/plugin.js';
 import { safeFileName } from '../rules/paths.js';
+import { MAX_HTTP_BODY_BYTES } from '../schemas/context/http.js';
 import type { ManifestInput } from '../schemas/manifest/manifest.js';
 
 import { createTestContext } from './test-context.js';
@@ -239,6 +240,19 @@ describe('createTestContext', () => {
         code: 'forbidden',
       });
       await expect(everySite.ctx.http.get('http://localhost/')).rejects.toMatchObject({ code: 'forbidden' });
+    });
+
+    it('a response larger than 16 MiB, as too-large', async () => {
+      const answering = (size: number) => createTestContext({ manifest, http: () => ({ body: new Uint8Array(size) }) });
+
+      await expect(answering(MAX_HTTP_BODY_BYTES).ctx.http.get('https://archive.org/')).resolves.toMatchObject({
+        body: { byteLength: MAX_HTTP_BODY_BYTES },
+      });
+      await expect(answering(MAX_HTTP_BODY_BYTES + 1).ctx.http.get('https://archive.org/')).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'too-large',
+        message: expect.stringMatching(/^ctx\.http\.request was refused: the response of https:\/\/archive\.org\/ is/),
+      });
     });
 
     it('a download from a site the plugin does not declare, as forbidden', async () => {

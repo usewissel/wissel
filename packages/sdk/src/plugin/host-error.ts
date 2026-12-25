@@ -1,5 +1,5 @@
 /** Why the host refused a call: the codes this version of the contract knows. */
-export type HostErrorCode = 'invalid' | 'forbidden' | 'network' | 'internal';
+export type HostErrorCode = 'invalid' | 'forbidden' | 'network' | 'too-large' | 'internal';
 
 /** Something in a call's arguments that does not parse: where it is, and why it does not. */
 export interface HostErrorIssue {
@@ -25,7 +25,13 @@ export interface HostError extends Error, Omit<HostErrorData, 'code'> {
   code: HostErrorCode | (string & {});
 }
 
-const CODES: readonly unknown[] = ['invalid', 'forbidden', 'network', 'internal'] satisfies HostErrorCode[];
+const CODES: readonly unknown[] = [
+  'invalid',
+  'forbidden',
+  'network',
+  'too-large',
+  'internal',
+] satisfies HostErrorCode[];
 
 /** Builds the error a refusal described by `data` rejects with: an `Error` named `HostError`, carrying `data`. */
 export function createHostError({ code, message, issues }: HostErrorData): HostError {
