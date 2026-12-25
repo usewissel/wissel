@@ -8,19 +8,26 @@ import { PluginCard } from '../plugin-card';
 import classes from './plugin-cards.module.css';
 
 interface PluginCardsProps {
+  /** The ids of the plugins that fit the link in the field, in the order to show them, or `null` with no link. */
+  fitting: readonly string[] | null;
   /** Shows a plugin held for review again, as one asking for access the user has not granted is. */
   onReview: (outcome: ShownOutcome) => void;
 }
 
-/** The installed plugins, in the order they were first installed. */
-export function PluginCards({ onReview }: PluginCardsProps) {
+/**
+ * The installed plugins: with a link in the field, those that fit it, in the order given; with none, every one, in the
+ * order they were first installed.
+ */
+export function PluginCards({ fitting, onReview }: PluginCardsProps) {
   const { t } = useTranslation();
-  const plugins = useHostStore((state) => state.plugins);
+  const installed = useHostStore((state) => state.plugins);
+  const byId = new Map(installed.map((plugin) => [plugin.id, plugin]));
+  const plugins = fitting === null ? installed : fitting.flatMap((id) => byId.get(id) ?? []);
 
   if (plugins.length === 0) {
     return (
       <section className={classes.empty} aria-label={t('home.plugins.label')}>
-        <Text color="secondary">{t('home.plugins.empty')}</Text>
+        <Text color="secondary">{fitting === null ? t('home.plugins.empty') : t('home.plugins.noMatch')}</Text>
       </section>
     );
   }

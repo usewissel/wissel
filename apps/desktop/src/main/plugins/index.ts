@@ -5,6 +5,7 @@ export type {
   InstalledPlugin,
   PluginDetails,
   PluginIcon,
+  PluginPatterns,
   Plugins,
   PluginsOptions,
   PluginStatus,

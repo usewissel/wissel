@@ -47,6 +47,13 @@ export interface InstalledPlugin {
   revision: number;
 }
 
+/** The match patterns of an installed plugin's manifest, as its files read at `revision`. */
+export interface PluginPatterns {
+  id: string;
+  revision: number;
+  matches: readonly string[];
+}
+
 /** The icon of a plugin: its bytes and their content type. */
 export interface PluginIcon {
   bytes: Uint8Array;
@@ -70,6 +77,11 @@ export type ReviewOutcome = { kind: 'refused'; refusal: Refusal } | { kind: 'rev
 export interface Plugins {
   /** The installed plugins, in the order they were first installed. */
   list(): InstalledPlugin[];
+  /**
+   * The match patterns of the installed plugins whose files pass the check, switched on or off, in the order they were
+   * first installed.
+   */
+  patterns(): PluginPatterns[];
   /** Calls `listener` after every change to the installed plugins, until the returned function is called. */
   onChange(listener: () => void): () => void;
   /** Checks the archive in the file `file` and holds it for review, in place of the plugin held before. */
@@ -245,6 +257,12 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
 
   return {
     list: () => [...entries.values()].map((entry) => installedPlugin(entry, languages)),
+    patterns: () =>
+      [...entries.values()].flatMap((entry) => {
+        const plugin = passingPlugin(entry);
+
+        return plugin ? [{ id: entry.record.id, revision: entry.revision, matches: plugin.manifest.matches }] : [];
+      }),
     onChange(listener) {
       listeners.add(listener);
 
