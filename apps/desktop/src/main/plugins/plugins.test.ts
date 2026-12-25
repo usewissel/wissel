@@ -452,6 +452,19 @@ describe('loadPlugins', () => {
     expect(watchers.size).toBe(0);
   });
 
+  it('gives a plugin removed and installed again a revision above the one it had before', async () => {
+    const plugins = await setUp().open();
+
+    await install(plugins, plugins.reviewArchive(await writeArchive('archive.wissel')));
+
+    const [{ revision }] = plugins.list();
+
+    await plugins.remove(ID);
+    await install(plugins, plugins.reviewArchive(await writeArchive('archive.wissel')));
+
+    expect(plugins.list()[0].revision).toBeGreaterThan(revision);
+  });
+
   it('deletes, when it starts, what no installed plugin names in its folder', async () => {
     const { folder, open } = setUp();
     const plugins = await open();

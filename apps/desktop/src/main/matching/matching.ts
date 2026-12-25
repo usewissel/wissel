@@ -23,8 +23,7 @@ export interface Matching {
 /**
  * Matches links against the patterns of `plugins`. A plugin's patterns are compiled once for each revision of its
  * files: every change to the plugins compiles those of the plugins at a revision not compiled yet, and lets go of those
- * of the plugins no longer listed, so that a plugin installed again under the same id, whose revisions start anew, is
- * compiled anew.
+ * of the plugins no longer listed, so that a plugin listed again is compiled anew whatever its revision.
  */
 export function createMatching(plugins: Pick<Plugins, 'patterns' | 'onChange'>): Matching {
   let matchers: Matcher[] = [];

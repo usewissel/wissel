@@ -43,7 +43,10 @@ export interface InstalledPlugin {
   /** The details of the plugin's files as they read now, or `null` while they do not pass the check. */
   details: PluginDetails | null;
   status: PluginStatus;
-  /** A number that grows whenever the plugin's files are read again. */
+  /**
+   * A number that grows whenever the plugin's files are read again. It comes from one counter for every plugin, so
+   * it never repeats for an id while the host runs, not even for a plugin removed and installed again.
+   */
   revision: number;
 }
 
@@ -147,14 +150,17 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
   const listeners = new Set<() => void>();
   let pending: Pending | undefined;
   let queue: Promise<unknown> = Promise.resolve();
+  let lastRevision = 0;
 
   await cleanUpCopies(folder, records);
 
-  for (const entry of await Promise.all(records.map((record) => load(record, 1)))) {
+  for (const entry of await Promise.all(records.map((record) => load(record)))) {
     entries.set(entry.record.id, entry);
   }
 
-  async function load(record: PluginRecord, revision: number): Promise<Entry> {
+  /** Reads the plugin `record` from its files, at a revision above every one given before. */
+  async function load(record: PluginRecord): Promise<Entry> {
+    const revision = nextRevision();
     const files = folderFiles(record.source === 'archive' ? copyFolder(folder, record.id, record.path) : record.path);
     const check = await checkInstalled(files, appVersion);
     const stopWatching = record.source === 'folder' ? watch(record.path, () => reload(record.id)) : undefined;
@@ -170,9 +176,16 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
         return;
       }
 
-      entries.set(id, { ...entry, check: await checkInstalled(entry.files, appVersion), revision: entry.revision + 1 });
+      entries.set(id, { ...entry, check: await checkInstalled(entry.files, appVersion), revision: nextRevision() });
       notify();
     });
+  }
+
+  /** A revision above every one given before, to any plugin. */
+  function nextRevision(): number {
+    lastRevision += 1;
+
+    return lastRevision;
   }
 
   async function hold(source: Pending['source'], files: PluginFiles): Promise<ReviewOutcome> {
@@ -300,7 +313,7 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
         const held = take(token);
         const existing = entries.get(held.plugin.manifest.id);
         const record = await recordOf(held, existing);
-        const entry = await load(record, (existing?.revision ?? 0) + 1);
+        const entry = await load(record);
 
         if (held.source.kind === 'archive' && !copyMatches(entry, held.plugin)) {
           await removeCopies(folder, record.id, archiveCopyOf(existing));
