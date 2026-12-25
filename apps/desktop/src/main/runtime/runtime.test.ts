@@ -237,6 +237,26 @@ describe('createRuntime', () => {
     expect(opened).toHaveLength(2);
   });
 
+  it('opens no second sandbox for a plugin while the one let go of before it opened is still to be closed', async () => {
+    let closed: () => void = () => undefined;
+    const { runtime, opened, set } = setUp({ closeWith: () => new Promise((resolve) => (closed = resolve)) });
+
+    set(ID, 1);
+    runtime.start(ID, URL);
+    set(ID, 2);
+    runtime.start(ID, URL);
+    await settle();
+
+    expect(opened).toHaveLength(1);
+    expect(opened[0].closed).toBe(true);
+
+    closed();
+    await settle();
+
+    expect(opened).toHaveLength(2);
+    expect(opened[1].closed).toBe(false);
+  });
+
   it('stops the run of a sandbox that goes away, and opens a new one for the next run', async () => {
     const { runtime, opened, sandbox } = await running();
 

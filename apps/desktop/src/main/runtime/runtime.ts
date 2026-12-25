@@ -6,7 +6,7 @@ import type { Plugins, RunnablePlugin } from '../plugins';
 
 import { answerCall } from './calls';
 import type { CallHandlers } from './calls';
-import type { OpenSandbox, Sandbox } from './sandbox-window';
+import type { OpenSandbox, Sandbox, SandboxEvents } from './sandbox-window';
 
 /** How long a sandbox has, from being opened, to load the plugin's code. */
 const START_TIMEOUT = 10_000;
@@ -84,11 +84,13 @@ interface Slot {
   plugin: string;
   /** The revision of the plugin's files the sandbox runs. */
   revision: number;
-  /** The sandbox, once it is open. */
+  /** Resolves with the sandbox once it is open, or rejects if it could not be opened. */
+  opening: Promise<Sandbox>;
+  /** The sandbox, once it is open and the slot not let go. */
   sandbox?: Sandbox;
   /** Whether the plugin's code is loaded. */
   ready: boolean;
-  /** Whether the slot was let go before the sandbox opened, which closes the sandbox once it does. */
+  /** Whether the slot was let go. */
   released: boolean;
   startTimer: ReturnType<typeof setTimeout>;
   /** Closes the sandbox once it has had no run in it for a while. */
@@ -176,40 +178,36 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
     slot.idleTimer = setTimeout(() => release(slot), IDLE_TIMEOUT);
   }
 
+  /** Opens a sandbox for the plugin `plugin`, once its last sandbox is closed. */
   function open(plugin: string, { revision, main }: RunnablePlugin): void {
+    const events: SandboxEvents = {
+      message: (message) => receive(slot, message),
+      gone: () => release(slot, { kind: 'stopped', reason: 'gone' }),
+    };
+    const opening = (async () => {
+      await closing.get(plugin);
+
+      return openSandbox({ id: plugin, entry: main }, events);
+    })();
     const slot: Slot = {
       plugin,
       revision,
+      opening,
       ready: false,
       released: false,
       startTimer: setTimeout(() => release(slot, { kind: 'stopped', reason: 'timed-out' }), START_TIMEOUT),
     };
 
     slots.set(plugin, slot);
-    void (async () => {
-      try {
-        await closing.get(plugin);
-
-        const sandbox = await openSandbox(
-          { id: plugin, entry: main },
-          {
-            message: (message) => receive(slot, message),
-            gone: () => release(slot, { kind: 'stopped', reason: 'gone' }),
-          }
-        );
-
-        if (slot.released) {
-          close(plugin, sandbox);
-
-          return;
+    void opening.then(
+      (sandbox) => {
+        if (!slot.released) {
+          slot.sandbox = sandbox;
+          dispatch(slot);
         }
-
-        slot.sandbox = sandbox;
-        dispatch(slot);
-      } catch {
-        release(slot, { kind: 'stopped', reason: 'gone' });
-      }
-    })();
+      },
+      () => release(slot, { kind: 'stopped', reason: 'gone' })
+    );
   }
 
   /** Lets go of `slot`, closing its sandbox, and ends the run in it, if there is one, with `status`. */
@@ -228,14 +226,21 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
       end(slot.plugin, status);
     }
 
-    if (slot.sandbox) {
-      close(slot.plugin, slot.sandbox);
-    }
+    close(slot);
   }
 
-  /** Closes `sandbox`; the plugin's next sandbox opens once it is closed. */
-  function close(plugin: string, sandbox: Sandbox): void {
-    const closed = sandbox.close();
+  /**
+   * Closes the sandbox of `slot`, the moment it opens if it is still opening; the plugin's next sandbox opens only once
+   * this one is closed. A sandbox that could not be opened leaves nothing to close.
+   */
+  function close(slot: Slot): void {
+    const { plugin } = slot;
+    const closed = slot.sandbox
+      ? slot.sandbox.close()
+      : slot.opening.then(
+          (sandbox) => sandbox.close(),
+          () => undefined
+        );
     const forget = () => {
       if (closing.get(plugin) === closed) {
         closing.delete(plugin);
