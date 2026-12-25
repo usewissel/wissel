@@ -26,7 +26,10 @@
         "needsConsent": "Asks for access you have not granted, and stays off until you agree.",
         "reviewAccess": "Review access",
         "incompatible": "Incompatible.",
-        "invalid": "Its files have problems"
+        "invalid": "Its files have problems",
+        "open": "Open link",
+        "openLabel": "Open the link with {{name}}",
+        "running": "Running"
       },
       "removal": {
         "title": "Remove {{name}}?",
@@ -55,6 +58,19 @@
         "invalid": "Its files have problems:",
         "close": "Close"
       }
+    },
+    "runs": {
+      "label": "Links handed to plugins",
+      "running": "{{name}} is handling the link",
+      "finished": "Finished.",
+      "failed": "The plugin failed: {{error}}",
+      "stopped": {
+        "changed": "Stopped: the plugin was changed or switched off.",
+        "gone": "Stopped: the plugin's sandbox closed unexpectedly.",
+        "timedOut": "Stopped: the plugin's code did not load in time."
+      },
+      "close": "Close",
+      "closeLabel": "Close what {{name}} did with the link"
     }
   }
 }

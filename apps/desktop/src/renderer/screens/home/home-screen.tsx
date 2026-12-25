@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { parseLink } from '../../../shared/ipc/links';
 import { useHostStore } from '../../state/store';
 
-import { InstallReview, LinkField, PluginCards, PluginInstall } from './components';
+import { InstallReview, LinkField, PluginCards, PluginInstall, PluginRuns } from './components';
 import type { ShownOutcome } from './components';
 import { useLinkDrop } from './use-link-drop';
 import { usePluginMatches } from './use-plugin-matches';
@@ -18,7 +18,8 @@ export function HomeScreen() {
   const [text, setText] = useState('');
   const fieldRef = useRef<HTMLInputElement>(null);
   const link = parseLink(text);
-  const matches = usePluginMatches(link.kind === 'link' ? link.url : null);
+  const url = link.kind === 'link' ? link.url : null;
+  const matches = usePluginMatches(url);
 
   /** Puts text pasted or dropped in place of the field's text, with every run of whitespace as one space. */
   function enter(entered: string): void {
@@ -38,8 +39,13 @@ export function HomeScreen() {
           {t('home.plugins.failed', { message: matches.message })}
         </Text>
       )}
+      <PluginRuns />
       <PluginInstall onOutcome={setOutcome} />
-      <PluginCards fitting={matches?.kind === 'plugins' ? matches.ids : null} onReview={setOutcome} />
+      <PluginCards
+        fitting={matches?.kind === 'plugins' ? matches.ids : null}
+        url={matches?.kind === 'plugins' ? url : null}
+        onReview={setOutcome}
+      />
       <Text size="xs" color="secondary">
         {t('app.version', { name: app.name, version: app.version })}
       </Text>

@@ -14,17 +14,23 @@ import classes from './plugin-card.module.css';
 
 interface PluginCardProps {
   plugin: InstalledPlugin;
+  /** The link in the field, which the card offers to open with its plugin, or `null` with none. */
+  url: string | null;
   /** Shows the plugin held for review again when it asks for access the user has not granted. */
   onReview: (outcome: ShownOutcome) => void;
 }
 
 /**
  * An installed plugin: its icon, name, description and version while its files pass the check, its id otherwise; its
- * state; and the actions on it: switching it on or off, reviewing the access it asks for, removing it.
+ * state, running included; and the actions on it: opening the link in the field with it while it is switched on and
+ * ready, switching it on or off, reviewing the access it asks for, removing it.
  */
-export function PluginCard({ plugin, onReview }: PluginCardProps) {
+export function PluginCard({ plugin, url, onReview }: PluginCardProps) {
   const { t } = useTranslation();
   const appVersion = useHostStore((state) => state.app.version);
+  const running = useHostStore((state) =>
+    state.runs.some((run) => run.plugin === plugin.id && run.status.kind === 'running')
+  );
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { id, source, details, status } = plugin;
@@ -68,6 +74,7 @@ export function PluginCard({ plugin, onReview }: PluginCardProps) {
           {source.kind === 'folder' && (
             <Tag variant="outlined" color="secondary" label={t('home.plugins.card.fromFolder')} />
           )}
+          {running && <Tag variant="outlined" color="accent" label={t('home.plugins.card.running')} />}
         </div>
         {details && (
           <Text size="s" color="secondary">
@@ -107,6 +114,15 @@ export function PluginCard({ plugin, onReview }: PluginCardProps) {
         )}
       </div>
       <div className={classes.actions}>
+        {url !== null && plugin.enabled && status.kind === 'ready' && (
+          <Button
+            size="s"
+            disabled={running}
+            aria-label={t('home.plugins.card.openLabel', { name })}
+            onClick={() => void run(() => client.invoke('runs:start', { id, url }))}>
+            {t('home.plugins.card.open')}
+          </Button>
+        )}
         <Switch
           checked={plugin.enabled}
           aria-label={t('home.plugins.card.enabled', { name })}
