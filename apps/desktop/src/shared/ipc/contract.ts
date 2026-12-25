@@ -2,6 +2,7 @@ import * as z from 'zod';
 
 import { isWebLink, MAX_LINK_LENGTH } from './links';
 import { installedPluginSchema, reviewOutcomeSchema } from './plugins';
+import { runSchema } from './runs';
 
 const revisionSchema = z.number().int().nonnegative();
 
@@ -9,17 +10,22 @@ const appInfoSchema = z.object({ name: z.string(), version: z.string() });
 
 const pluginsSchema = z.array(installedPluginSchema);
 
+const runsSchema = z.array(runSchema);
+
 /** The state of the main process that the interface mirrors, by slice, each with the revision of its last change. */
 const stateSnapshotSchema = z.object({
   app: z.object({ revision: revisionSchema, value: appInfoSchema }),
   /** The installed plugins, in the order they were first installed. */
   plugins: z.object({ revision: revisionSchema, value: pluginsSchema }),
+  /** The last run of each plugin that has one, in the order they started. */
+  runs: z.object({ revision: revisionSchema, value: runsSchema }),
 });
 
 /** A change to one slice of the mirrored state: the slice whole, with the revision of the change. */
 const stateChangeSchema = z.discriminatedUnion('slice', [
   z.object({ slice: z.literal('app'), revision: revisionSchema, value: appInfoSchema }),
   z.object({ slice: z.literal('plugins'), revision: revisionSchema, value: pluginsSchema }),
+  z.object({ slice: z.literal('runs'), revision: revisionSchema, value: runsSchema }),
 ]);
 
 const pluginIdSchema = z.strictObject({ id: z.string() });
@@ -52,6 +58,10 @@ export const calls = {
     args: z.strictObject({ url: linkSchema }),
     result: z.object({ plugins: z.array(z.string()) }),
   },
+  /** Hands the link to the installed plugin, whose match patterns must fit it, in place of the plugin's last run. */
+  'runs:start': { args: z.strictObject({ id: z.string(), url: linkSchema }), result: z.void() },
+  /** Lets go of the plugin's last run, once it is over. */
+  'runs:dismiss': { args: pluginIdSchema, result: z.void() },
 } satisfies Record<string, { args: z.ZodType; result: z.ZodType }>;
 
 /** The events the main process sends to the interface: the schema of each event's payload. */
