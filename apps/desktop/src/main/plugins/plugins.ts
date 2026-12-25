@@ -144,7 +144,7 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
 
   async function load(record: PluginRecord, revision: number): Promise<Entry> {
     const files = folderFiles(record.source === 'archive' ? copyFolder(folder, record.id, record.path) : record.path);
-    const check = await checkPlugin(files, appVersion);
+    const check = await checkInstalled(files, appVersion);
     const stopWatching = record.source === 'folder' ? watch(record.path, () => reload(record.id)) : undefined;
 
     return { record, files, check, revision, stopWatching };
@@ -158,7 +158,7 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
         return;
       }
 
-      entries.set(id, { ...entry, check: await checkPlugin(entry.files, appVersion), revision: entry.revision + 1 });
+      entries.set(id, { ...entry, check: await checkInstalled(entry.files, appVersion), revision: entry.revision + 1 });
       notify();
     });
   }
@@ -286,7 +286,7 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
 
         if (held.source.kind === 'archive' && !copyMatches(entry, held.plugin)) {
           await removeCopies(folder, record.id, archiveCopyOf(existing));
-          throw new Error(`The copy of ${record.id} written to the disk is not the plugin that was reviewed`);
+          throw new Error(copyMismatch(record.id, entry.check));
         }
 
         savePlugin(database, record);
@@ -344,6 +344,20 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
       }
     },
   };
+}
+
+/**
+ * Checks the installed plugin whose files are `files` for Wissel `appVersion`, as `checkPlugin` does. Files that cannot
+ * be read do not pass either, with the error as a problem of the plugin as a whole.
+ */
+async function checkInstalled(files: PluginFiles, appVersion: string): Promise<Check> {
+  try {
+    return await checkPlugin(files, appVersion);
+  } catch (error) {
+    const message = `The plugin's files could not be read: ${error instanceof Error ? error.message : String(error)}`;
+
+    return { ok: false, refusal: { kind: 'invalid', problems: [{ file: null, path: null, message }] } };
+  }
 }
 
 /** The plugin that `entry` holds, if its files pass the check as the plugin it is installed as. */
@@ -407,6 +421,31 @@ function statusOf(record: PluginRecord, check: Check): PluginStatus {
 /** Whether the copy loaded as `entry` holds the manifest of `plugin`, the plugin reviewed. */
 function copyMatches(entry: Entry, plugin: CheckedPlugin): boolean {
   return entry.check.ok && isDeepStrictEqual(entry.check.plugin.manifest, plugin.manifest);
+}
+
+/**
+ * The message that refuses the copy of the plugin `id` written to the disk, checked as `check`, as not the plugin
+ * reviewed: with what keeps its files from passing the check, when they do not.
+ */
+function copyMismatch(id: string, check: Check): string {
+  const message = `The copy of ${id} written to the disk is not the plugin that was reviewed`;
+
+  if (check.ok) {
+    return message;
+  }
+
+  const { refusal } = check;
+
+  return refusal.kind === 'incompatible'
+    ? `${message}: it is built for Wissel ${refusal.apiVersion}`
+    : `${message}: ${refusal.problems.map(problemText).join('; ')}`;
+}
+
+/** `problem` on one line: the file and the place in it that it is about, then its message. */
+function problemText({ file, path, message }: Problem): string {
+  const where = [file, path].filter((part) => part !== null).join(' › ');
+
+  return where ? `${where}: ${message}` : message;
 }
 
 /** The name of the copy that `entry` is loaded from, if it is installed from an archive. */
