@@ -63,12 +63,16 @@
       "label": "Links handed to plugins",
       "running": "{{name}} is handling the link",
       "finished": "Finished.",
+      "cancelled": "Cancelled.",
       "failed": "The plugin failed: {{error}}",
       "stopped": {
         "changed": "Stopped: the plugin was changed or switched off.",
         "gone": "Stopped: the plugin's sandbox closed unexpectedly.",
         "timedOut": "Stopped: the plugin's code did not load in time."
       },
+      "cancel": "Cancel",
+      "cancelling": "Cancelling…",
+      "cancelLabel": "Cancel what {{name}} is doing with the link",
       "close": "Close",
       "closeLabel": "Close what {{name}} did with the link"
     }

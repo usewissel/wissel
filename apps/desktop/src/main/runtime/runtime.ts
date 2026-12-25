@@ -11,6 +11,12 @@ import type { OpenSandbox, Sandbox } from './sandbox-window';
 /** How long a sandbox has, from being opened, to load the plugin's code. */
 const START_TIMEOUT = 10_000;
 
+/** How long a plugin has, from being asked to cancel its run, to end it, before its sandbox is closed. */
+const CANCEL_TIMEOUT = 5_000;
+
+/** How long a sandbox stays open with no run in it. */
+const IDLE_TIMEOUT = 60_000;
+
 /** The shortest time between two announcements of progress alone. */
 const PROGRESS_INTERVAL = 100;
 
@@ -22,15 +28,19 @@ const MAX_MESSAGE_LENGTH = 1000;
 const handlers: CallHandlers = {};
 
 /**
- * Where a run stands: running, with the progress the plugin last reported; finished, once `handle` returned; failed,
- * once the plugin threw or its code could not be loaded; or stopped by the host, because the plugin changed, its
- * sandbox went away, or its code did not load in time.
+ * Where a run stands: running, with the progress the plugin last reported and whether the user asked to cancel it;
+ * finished, once `handle` returned; cancelled, once the plugin ended the run after the user cancelled it, or did not end
+ * it in time and its sandbox was closed; failed, once the plugin threw or its code could not be loaded; or stopped by
+ * the host, because the plugin changed, its sandbox went away, or its code did not load in time.
  */
 export type RunStatus =
-  | { kind: 'running'; progress: number | null }
+  | { kind: 'running'; progress: number | null; cancelling: boolean }
   | { kind: 'finished' }
+  | { kind: 'cancelled' }
   | { kind: 'failed'; error: Thrown }
   | { kind: 'stopped'; reason: 'changed' | 'gone' | 'timed-out' };
+
+type EndStatus = Exclude<RunStatus, { kind: 'running' }>;
 
 /** A link handed to a plugin, and where its handling stands. */
 export interface Run {
@@ -50,6 +60,11 @@ export interface Runtime {
    * the plugin may not run, or is running already.
    */
   start(id: string, url: string): void;
+  /**
+   * Cancels the run of the plugin `id`, if it is running: aborts its signal and gives the plugin some seconds to end
+   * the run before its sandbox is closed. A run not yet handed to its sandbox is cancelled at once.
+   */
+  cancel(id: string): void;
   /** Lets go of the last run of the plugin `id`, unless it is still running. */
   dismiss(id: string): void;
 }
@@ -75,15 +90,20 @@ interface Slot {
   ready: boolean;
   /** Whether the slot was let go before the sandbox opened, which closes the sandbox once it does. */
   released: boolean;
-  timer: ReturnType<typeof setTimeout>;
+  startTimer: ReturnType<typeof setTimeout>;
+  /** Closes the sandbox once it has had no run in it for a while. */
+  idleTimer?: ReturnType<typeof setTimeout>;
+  /** Closes the sandbox if the plugin does not end the run the user cancelled in time. */
+  cancelTimer?: ReturnType<typeof setTimeout>;
 }
 
 /**
  * Runs the plugins of `plugins` in sandboxes that `openSandbox` opens. A plugin runs only while it may, as `plugins`
  * tells: whenever the plugins change, the sandbox of a plugin that may no longer run, or now runs another revision of
  * its files, is closed, and the run in it stopped. A sandbox stays open between runs, and the next run of its plugin
- * opens no new one. Every message from a sandbox is parsed before the runtime acts on it, and one that does not parse
- * is dropped; so is one from a sandbox the runtime has let go, or about a run that is not the plugin's current one.
+ * opens no new one, until it has had no run in it for a minute and is closed. Every message from a sandbox is parsed
+ * before the runtime acts on it, and one that does not parse is dropped; so is one from a sandbox the runtime has let
+ * go, or about a run that is not the plugin's current one.
  */
 export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime {
   const runs = new Map<string, RunEntry>();
@@ -114,21 +134,46 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
     progressTimer ??= setTimeout(notify, PROGRESS_INTERVAL);
   }
 
-  /** Whether `id` is the run going on now in the plugin `plugin`. */
+  /** Whether `id` is the run going on now in the plugin `plugin`, cancelled or not. */
   function isCurrent(plugin: string, id: number): boolean {
     const run = runs.get(plugin);
 
     return run?.status.kind === 'running' && run.id === id;
   }
 
-  /** Ends the run of the plugin `plugin` with `status`, if it is running. */
-  function end(plugin: string, status: Exclude<RunStatus, { kind: 'running' }>): void {
+  /** Whether `id` is the run going on now in the plugin `plugin`, and the user has not cancelled it. */
+  function isLive(plugin: string, id: number): boolean {
     const run = runs.get(plugin);
 
-    if (run?.status.kind === 'running') {
-      runs.set(plugin, { ...run, status });
-      notify();
+    return run?.status.kind === 'running' && !run.status.cancelling && run.id === id;
+  }
+
+  /**
+   * Ends the run of the plugin `plugin` with `status`, if it is running; from then on, the plugin's sandbox, if it
+   * stays open, waits for its next run until it has been idle for too long.
+   */
+  function end(plugin: string, status: EndStatus): void {
+    const run = runs.get(plugin);
+
+    if (run?.status.kind !== 'running') {
+      return;
     }
+
+    runs.set(plugin, { ...run, status });
+    notify();
+
+    const slot = slots.get(plugin);
+
+    if (slot) {
+      clearTimeout(slot.cancelTimer);
+      idle(slot);
+    }
+  }
+
+  /** Has `slot` closed once it has stayed with no run in it for too long. */
+  function idle(slot: Slot): void {
+    clearTimeout(slot.idleTimer);
+    slot.idleTimer = setTimeout(() => release(slot), IDLE_TIMEOUT);
   }
 
   function open(plugin: string, { revision, main }: RunnablePlugin): void {
@@ -137,7 +182,7 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
       revision,
       ready: false,
       released: false,
-      timer: setTimeout(() => release(slot, { kind: 'stopped', reason: 'timed-out' }), START_TIMEOUT),
+      startTimer: setTimeout(() => release(slot, { kind: 'stopped', reason: 'timed-out' }), START_TIMEOUT),
     };
 
     slots.set(plugin, slot);
@@ -167,16 +212,21 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
     })();
   }
 
-  /** Lets go of `slot`, closing its sandbox, and ends the run in it with `status`. */
-  function release(slot: Slot, status: Exclude<RunStatus, { kind: 'running' }>): void {
+  /** Lets go of `slot`, closing its sandbox, and ends the run in it, if there is one, with `status`. */
+  function release(slot: Slot, status?: EndStatus): void {
     if (slots.get(slot.plugin) !== slot) {
       return;
     }
 
     slots.delete(slot.plugin);
-    clearTimeout(slot.timer);
+    clearTimeout(slot.startTimer);
+    clearTimeout(slot.idleTimer);
+    clearTimeout(slot.cancelTimer);
     slot.released = true;
-    end(slot.plugin, status);
+
+    if (status) {
+      end(slot.plugin, status);
+    }
 
     if (slot.sandbox) {
       close(slot.plugin, slot.sandbox);
@@ -196,19 +246,25 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
     void closed.then(forget, forget);
   }
 
-  /** Asks the sandbox of `slot` to run the plugin's run waiting for it, once the sandbox is open and ready. */
-  function dispatch(slot: Slot): void {
+  /**
+   * Asks the sandbox of `slot` to run the plugin's run waiting for it, once the sandbox is open and ready, and tells
+   * whether it did.
+   */
+  function dispatch(slot: Slot): boolean {
     const run = runs.get(slot.plugin);
 
     if (!slot.sandbox || !slot.ready || run?.status.kind !== 'running' || run.id !== undefined) {
-      return;
+      return false;
     }
 
     const id = nextRun;
 
     nextRun += 1;
+    clearTimeout(slot.idleTimer);
     runs.set(slot.plugin, { ...run, id });
     slot.sandbox.post({ type: 'run', run: id, url: run.url });
+
+    return true;
   }
 
   function receive(slot: Slot, raw: unknown): void {
@@ -225,15 +281,18 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
     const { plugin } = slot;
 
     if (message.type === 'ready') {
-      clearTimeout(slot.timer);
+      clearTimeout(slot.startTimer);
       slot.ready = true;
-      dispatch(slot);
+
+      if (!dispatch(slot)) {
+        idle(slot);
+      }
     } else if (message.type === 'load-failed') {
       if (!slot.ready) {
         release(slot, { kind: 'failed', error: clipped(message.error) });
       }
     } else if (message.type === 'call') {
-      void answerCall(message, isCurrent(plugin, message.run), handlers).then((result) => {
+      void answerCall(message, isLive(plugin, message.run), handlers).then((result) => {
         if (slots.get(plugin) === slot) {
           slot.sandbox?.post(result);
         }
@@ -241,6 +300,8 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
     } else if (isCurrent(plugin, message.run)) {
       if (message.type === 'progress') {
         reportProgress(plugin, message.progress);
+      } else if (!isLive(plugin, message.run)) {
+        end(plugin, { kind: 'cancelled' });
       } else if (message.type === 'returned') {
         end(plugin, { kind: 'finished' });
       } else {
@@ -253,8 +314,8 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
     const parsed = parseContextCall('progress', progress);
     const run = runs.get(plugin);
 
-    if (parsed.ok && run) {
-      runs.set(plugin, { ...run, status: { kind: 'running', progress: parsed.call.args.fraction } });
+    if (parsed.ok && run?.status.kind === 'running') {
+      runs.set(plugin, { ...run, status: { ...run.status, progress: parsed.call.args.fraction } });
       notifySoon();
     }
   }
@@ -280,7 +341,7 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
       }
 
       runs.delete(id);
-      runs.set(id, { plugin: id, url, status: { kind: 'running', progress: null } });
+      runs.set(id, { plugin: id, url, status: { kind: 'running', progress: null, cancelling: false } });
       notify();
 
       const slot = slots.get(id);
@@ -290,6 +351,25 @@ export function createRuntime({ plugins, openSandbox }: RuntimeOptions): Runtime
       } else {
         open(id, runnable);
       }
+    },
+    cancel(id) {
+      const run = runs.get(id);
+      const slot = slots.get(id);
+
+      if (run?.status.kind !== 'running' || run.status.cancelling) {
+        return;
+      }
+
+      if (run.id === undefined || !slot?.sandbox) {
+        end(id, { kind: 'cancelled' });
+
+        return;
+      }
+
+      runs.set(id, { ...run, status: { ...run.status, cancelling: true } });
+      notify();
+      slot.sandbox.post({ type: 'cancel', run: run.id });
+      slot.cancelTimer = setTimeout(() => release(slot, { kind: 'cancelled' }), CANCEL_TIMEOUT);
     },
     dismiss(id) {
       if (runs.get(id)?.status.kind !== 'running' && runs.delete(id)) {

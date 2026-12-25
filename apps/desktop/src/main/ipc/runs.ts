@@ -18,7 +18,7 @@ export function mirrorRuns(mirror: Mirror, runtime: Pick<Runtime, 'runs' | 'onCh
 export function handleRunCalls(
   ipcMain: Pick<IpcMain, 'handle'>,
   isHostFrame: (frame: WebFrameMain | null) => boolean,
-  runtime: Pick<Runtime, 'start' | 'dismiss'>,
+  runtime: Pick<Runtime, 'start' | 'cancel' | 'dismiss'>,
   matching: Pick<Matching, 'match'>
 ): void {
   handleCall(ipcMain, 'runs:start', isHostFrame, ({ id, url }) => {
@@ -28,5 +28,6 @@ export function handleRunCalls(
 
     runtime.start(id, url);
   });
+  handleCall(ipcMain, 'runs:cancel', isHostFrame, ({ id }) => runtime.cancel(id));
   handleCall(ipcMain, 'runs:dismiss', isHostFrame, ({ id }) => runtime.dismiss(id));
 }

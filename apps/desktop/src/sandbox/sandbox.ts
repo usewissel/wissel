@@ -10,6 +10,8 @@ import type { HostCall } from './context';
 export type ImportModule = (url: string) => Promise<unknown>;
 
 interface PendingCall {
+  /** The run the call was made in. */
+  run: number;
   resolve(value: unknown): void;
   reject(error: Error): void;
 }
@@ -18,10 +20,12 @@ interface PendingCall {
  * Runs the plugin whose code is at `entry` among its files over `port`, the sandbox's port to the main process. It
  * imports the code with `importModule` and tells the main process whether it is ready; from then on it runs the
  * plugin's `handle` for every run the main process asks for, with a context whose calls travel over the port, and
- * tells how each run ended. Once a run is over, its signal is aborted, so that work the plugin left running stops.
+ * tells how each run ended. Once a run is over, its signal is aborted, so that work the plugin left running stops. A
+ * run the main process cancels has its signal aborted, and its calls still waiting for an answer rejected, at once.
  */
 export async function startSandbox(port: MessagePort, entry: string, importModule: ImportModule): Promise<void> {
   const pending = new Map<number, PendingCall>();
+  const controllers = new Map<number, AbortController>();
   let nextCall = 0;
   let plugin: Plugin;
 
@@ -53,7 +57,7 @@ export async function startSandbox(port: MessagePort, entry: string, importModul
         return;
       }
 
-      pending.set(id, { resolve, reject });
+      pending.set(id, { run, resolve, reject });
     });
   }
 
@@ -69,6 +73,8 @@ export async function startSandbox(port: MessagePort, entry: string, importModul
     const controller = new AbortController();
     const hostCall = ((name, args) => call(run, name, args)) as HostCall;
 
+    controllers.set(run, controller);
+
     try {
       await plugin.handle(
         url,
@@ -78,7 +84,21 @@ export async function startSandbox(port: MessagePort, entry: string, importModul
     } catch (error) {
       post({ type: 'threw', run, error: thrown(error) });
     } finally {
+      controllers.delete(run);
       controller.abort();
+    }
+  }
+
+  function cancel(run: number): void {
+    const cancelled = () => new DOMException('The run was cancelled', 'AbortError');
+
+    controllers.get(run)?.abort(cancelled());
+
+    for (const [id, waiting] of pending) {
+      if (waiting.run === run) {
+        pending.delete(id);
+        waiting.reject(cancelled());
+      }
     }
   }
 
@@ -101,6 +121,8 @@ export async function startSandbox(port: MessagePort, entry: string, importModul
   port.onmessage = ({ data }: MessageEvent<HostMessage>) => {
     if (data.type === 'run') {
       void handle(data.run, data.url);
+    } else if (data.type === 'cancel') {
+      cancel(data.run);
     } else {
       settle(data);
     }

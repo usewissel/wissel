@@ -167,6 +167,34 @@ describe('startSandbox', () => {
     expect(errors[1]).toMatchObject({ name: 'AbortError', message: 'The run is over' });
   });
 
+  it('aborts the signal of a run the host cancels, and rejects its calls still waiting, as aborted', async () => {
+    let signal: AbortSignal | undefined;
+    const sandbox = await ready((_url, ctx) => {
+      signal = ctx.signal;
+
+      return ctx.storage.keys().then(() => undefined);
+    });
+
+    sandbox.send({ type: 'run', run: 1, url: URL });
+
+    expect(await sandbox.next()).toMatchObject({ type: 'call', run: 1, call: 0 });
+
+    sandbox.send({ type: 'cancel', run: 1 });
+
+    expect(await sandbox.next()).toEqual({
+      type: 'threw',
+      run: 1,
+      error: { name: 'AbortError', message: 'The run was cancelled' },
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(signal?.reason).toMatchObject({ name: 'AbortError' });
+
+    sandbox.send({ type: 'result', call: 0, ok: true, value: ['late'] });
+    sandbox.send({ type: 'run', run: 2, url: URL });
+
+    expect(await sandbox.next()).toMatchObject({ type: 'call', run: 2, call: 1 });
+  });
+
   it('refuses as invalid a call whose arguments cannot be sent, and drops progress that cannot be', async () => {
     const errors: unknown[] = [];
     const sandbox = await ready(async (_url, ctx) => {

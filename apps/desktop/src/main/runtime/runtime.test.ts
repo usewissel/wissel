@@ -123,7 +123,9 @@ describe('createRuntime', () => {
     set(ID, 1);
     runtime.start(ID, URL);
 
-    expect(runtime.runs()).toEqual([{ plugin: ID, url: URL, status: { kind: 'running', progress: null } }]);
+    expect(runtime.runs()).toEqual([
+      { plugin: ID, url: URL, status: { kind: 'running', progress: null, cancelling: false } },
+    ]);
     expect(changes).toHaveBeenCalledTimes(1);
 
     await settle();
@@ -151,7 +153,9 @@ describe('createRuntime', () => {
 
     expect(opened).toHaveLength(1);
     expect(sandbox.posted.at(-1)).toEqual({ type: 'run', run: 2, url: `${URL}/2` });
-    expect(runtime.runs()).toEqual([{ plugin: ID, url: `${URL}/2`, status: { kind: 'running', progress: null } }]);
+    expect(runtime.runs()).toEqual([
+      { plugin: ID, url: `${URL}/2`, status: { kind: 'running', progress: null, cancelling: false } },
+    ]);
   });
 
   it('tells what the plugin threw, cut down to a length the interface can show', async () => {
@@ -308,7 +312,7 @@ describe('createRuntime', () => {
     sandbox.events.message({ type: 'progress', run: 1, progress: { fraction: 0.5 } });
     sandbox.events.message({ type: 'progress', run: 1, progress: { fraction: 2 } });
 
-    expect(runtime.runs()[0].status).toEqual({ kind: 'running', progress: 0.5 });
+    expect(runtime.runs()[0].status).toEqual({ kind: 'running', progress: 0.5, cancelling: false });
     expect(changes).toHaveBeenCalledTimes(before);
 
     await vi.advanceTimersByTimeAsync(100);
@@ -327,5 +331,144 @@ describe('createRuntime', () => {
     runtime.dismiss(ID);
 
     expect(runtime.runs()).toEqual([]);
+  });
+
+  describe('cancelling', () => {
+    it('asks the sandbox to cancel the run, and tells that it is cancelling', async () => {
+      const { runtime, sandbox } = await running();
+
+      runtime.cancel(ID);
+      runtime.cancel(ID);
+
+      expect(sandbox.posted.slice(1)).toEqual([{ type: 'cancel', run: 1 }]);
+      expect(runtime.runs()[0].status).toEqual({ kind: 'running', progress: null, cancelling: true });
+    });
+
+    it.each([
+      ['returns', { type: 'returned', run: 1 }],
+      ['throws', { type: 'threw', run: 1, error: { name: 'AbortError', message: 'The run was cancelled' } }],
+    ])('cancels the run once the plugin %s, and keeps its sandbox', async (_case, ending) => {
+      const { runtime, sandbox } = await running();
+
+      runtime.cancel(ID);
+      sandbox.events.message({ type: 'progress', run: 1, progress: { fraction: 0.5 } });
+
+      expect(runtime.runs()[0].status).toEqual({ kind: 'running', progress: 0.5, cancelling: true });
+
+      sandbox.events.message(ending);
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(runtime.runs()[0].status).toEqual({ kind: 'cancelled' });
+      expect(sandbox.closed).toBe(false);
+    });
+
+    it('closes the sandbox of a plugin that does not end the run in time', async () => {
+      const { runtime, opened, sandbox } = await running();
+
+      runtime.cancel(ID);
+      await vi.advanceTimersByTimeAsync(4_999);
+
+      expect(sandbox.closed).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(runtime.runs()[0].status).toEqual({ kind: 'cancelled' });
+      expect(sandbox.closed).toBe(true);
+
+      runtime.start(ID, URL);
+      await settle();
+
+      expect(opened).toHaveLength(2);
+    });
+
+    it('cancels at once a run not yet handed to its sandbox, which runs nothing once it is ready', async () => {
+      const { runtime, opened, set } = setUp();
+
+      set(ID, 1);
+      runtime.start(ID, URL);
+      runtime.cancel(ID);
+
+      expect(runtime.runs()[0].status).toEqual({ kind: 'cancelled' });
+
+      await settle();
+      opened[0].events.message({ type: 'ready' });
+
+      expect(opened[0].posted).toEqual([]);
+    });
+
+    it('refuses as aborted the calls the plugin makes once the run is being cancelled', async () => {
+      const { runtime, sandbox } = await running();
+
+      runtime.cancel(ID);
+      sandbox.events.message({ type: 'call', run: 1, call: 0, name: 'storage.keys', args: undefined });
+      await settle();
+
+      expect(sandbox.posted.at(-1)).toEqual({
+        type: 'result',
+        call: 0,
+        ok: false,
+        error: { name: 'AbortError', message: 'The run of this call is over' },
+      });
+    });
+
+    it('does nothing for a plugin with no run going on', async () => {
+      const { runtime, sandbox } = await running();
+
+      sandbox.events.message({ type: 'returned', run: 1 });
+      runtime.cancel(ID);
+      runtime.cancel('example.other');
+
+      expect(sandbox.posted).toEqual([{ type: 'run', run: 1, url: URL }]);
+      expect(runtime.runs()[0].status).toEqual({ kind: 'finished' });
+    });
+  });
+
+  describe('idling', () => {
+    it('closes a sandbox once it has had no run in it for a minute', async () => {
+      const { sandbox } = await running();
+
+      sandbox.events.message({ type: 'returned', run: 1 });
+      await vi.advanceTimersByTimeAsync(59_999);
+
+      expect(sandbox.closed).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(sandbox.closed).toBe(true);
+    });
+
+    it('keeps a sandbox open while a run goes on in it, and counts the minute from the end of its last run', async () => {
+      const { runtime, sandbox } = await running();
+
+      sandbox.events.message({ type: 'returned', run: 1 });
+      await vi.advanceTimersByTimeAsync(30_000);
+      runtime.start(ID, URL);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(sandbox.closed).toBe(false);
+
+      sandbox.events.message({ type: 'returned', run: 2 });
+      await vi.advanceTimersByTimeAsync(59_999);
+
+      expect(sandbox.closed).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(sandbox.closed).toBe(true);
+      expect(runtime.runs()[0].status).toEqual({ kind: 'finished' });
+    });
+
+    it('closes a sandbox that loads with no run left waiting for it', async () => {
+      const { runtime, opened, set } = setUp();
+
+      set(ID, 1);
+      runtime.start(ID, URL);
+      runtime.cancel(ID);
+      await settle();
+      opened[0].events.message({ type: 'ready' });
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(opened[0].closed).toBe(true);
+    });
   });
 });

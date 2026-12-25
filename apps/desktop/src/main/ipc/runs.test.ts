@@ -12,7 +12,7 @@ const app = { name: 'Wissel', version: '0.1.0' };
 const ID = 'example.archive';
 const URL = 'https://archive.org/details/film';
 
-const run: Run = { plugin: ID, url: URL, status: { kind: 'running', progress: null } };
+const run: Run = { plugin: ID, url: URL, status: { kind: 'running', progress: null, cancelling: false } };
 
 describe('mirrorRuns', () => {
   it('sends the slice of the runs whole whenever they change', () => {
@@ -40,7 +40,7 @@ describe('mirrorRuns', () => {
 /** The run calls registered with a stand-in for `ipcMain` and for the runtime, `fitting` being the plugins that fit. */
 function setUp(fitting: string[]) {
   const handle = vi.fn();
-  const runtime = { start: vi.fn(), dismiss: vi.fn() };
+  const runtime = { start: vi.fn(), cancel: vi.fn(), dismiss: vi.fn() };
 
   handleRunCalls({ handle } as unknown as Pick<IpcMain, 'handle'>, () => true, runtime, { match: () => fitting });
 
@@ -78,11 +78,14 @@ describe('handleRunCalls', () => {
     expect(runtime.start).not.toHaveBeenCalled();
   });
 
-  it("passes the dismissal of a plugin's run to the runtime", () => {
+  it.each([
+    ['runs:cancel', 'cancel'],
+    ['runs:dismiss', 'dismiss'],
+  ] as const)("passes %s for a plugin's run to the runtime", (channel, method) => {
     const { runtime, invoke } = setUp([]);
 
-    invoke('runs:dismiss', { id: ID });
+    invoke(channel, { id: ID });
 
-    expect(runtime.dismiss).toHaveBeenCalledWith(ID);
+    expect(runtime[method]).toHaveBeenCalledWith(ID);
   });
 });

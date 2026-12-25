@@ -60,6 +60,8 @@ export const calls = {
   },
   /** Hands the link to the installed plugin, whose match patterns must fit it, in place of the plugin's last run. */
   'runs:start': { args: z.strictObject({ id: z.string(), url: linkSchema }), result: z.void() },
+  /** Cancels the plugin's run while it is running. */
+  'runs:cancel': { args: pluginIdSchema, result: z.void() },
   /** Lets go of the plugin's last run, once it is over. */
   'runs:dismiss': { args: pluginIdSchema, result: z.void() },
 } satisfies Record<string, { args: z.ZodType; result: z.ZodType }>;

@@ -16,7 +16,7 @@ const STOPPED = {
 
 /**
  * The last run of each plugin that has one, in the order they started: the plugin, the link it was handed, and where
- * its handling stands; a run that is over can be closed.
+ * its handling stands; a run that is going on can be cancelled, and one that is over closed.
  */
 export function PluginRuns() {
   const { t } = useTranslation();
@@ -49,11 +49,11 @@ function PluginRun({ run, name }: PluginRunProps) {
   const [error, setError] = useState<string | null>(null);
   const { status } = run;
 
-  async function close() {
+  async function command(channel: 'runs:cancel' | 'runs:dismiss') {
     setError(null);
 
     try {
-      await client.invoke('runs:dismiss', { id: run.plugin });
+      await client.invoke(channel, { id: run.plugin });
     } catch (cause) {
       setError(failureMessage(cause));
     }
@@ -81,6 +81,11 @@ function PluginRun({ run, name }: PluginRunProps) {
             {t('home.runs.finished')}
           </Text>
         )}
+        {status.kind === 'cancelled' && (
+          <Text size="s" color="secondary">
+            {t('home.runs.cancelled')}
+          </Text>
+        )}
         {status.kind === 'failed' && (
           <Text size="s" color="danger" className={classes.error}>
             {t('home.runs.failed', { error: `${status.error.name}: ${status.error.message}` })}
@@ -97,13 +102,23 @@ function PluginRun({ run, name }: PluginRunProps) {
           </Text>
         )}
       </div>
-      {status.kind !== 'running' && (
+      {status.kind === 'running' ? (
+        <Button
+          size="s"
+          variant="outlined"
+          color="secondary"
+          disabled={status.cancelling}
+          aria-label={t('home.runs.cancelLabel', { name })}
+          onClick={() => void command('runs:cancel')}>
+          {status.cancelling ? t('home.runs.cancelling') : t('home.runs.cancel')}
+        </Button>
+      ) : (
         <Button
           size="s"
           variant="ghost"
           color="secondary"
           aria-label={t('home.runs.closeLabel', { name })}
-          onClick={() => void close()}>
+          onClick={() => void command('runs:dismiss')}>
           {t('home.runs.close')}
         </Button>
       )}
