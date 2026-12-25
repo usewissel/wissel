@@ -97,6 +97,23 @@ export default defineConfig(
     },
   },
   {
+    files: ['examples/*/src/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!\\.|@wissel/sdk$)',
+              message:
+                'A plugin in examples/ imports only @wissel/sdk, as a plugin outside this repository would (ADR-0018).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['apps/desktop/src/main/**'],
     rules: {
       'no-restricted-imports': ['error', { patterns: [otherProcesses('preload', 'renderer'), mainModuleInternals] }],
