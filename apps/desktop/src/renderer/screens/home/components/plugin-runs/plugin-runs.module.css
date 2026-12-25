@@ -1,0 +1,36 @@
+.runs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-xs);
+}
+
+.run {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--uu-space-m);
+  padding: var(--uu-space-s) var(--uu-space-m);
+  border: 1px solid var(--uu-color-neutral-200);
+  border-radius: var(--uu-radius-m);
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--uu-space-2xs);
+  min-width: 0;
+}
+
+.url {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.progress {
+  width: 100%;
+}
+
+.error {
+  overflow-wrap: anywhere;
+}

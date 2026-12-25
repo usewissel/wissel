@@ -9,7 +9,7 @@ const updatedApp = { name: 'Wissel', version: '0.1.0' };
 
 function setUp() {
   const changes: StateChange[] = [];
-  const mirror = createMirror({ app, plugins: [] }, (change) => changes.push(change));
+  const mirror = createMirror({ app, plugins: [], runs: [] }, (change) => changes.push(change));
 
   return { changes, mirror };
 }
@@ -18,7 +18,11 @@ describe('createMirror', () => {
   it('holds every slice at revision 0 and announces nothing at first', () => {
     const { changes, mirror } = setUp();
 
-    expect(mirror.snapshot()).toEqual({ app: { revision: 0, value: app }, plugins: { revision: 0, value: [] } });
+    expect(mirror.snapshot()).toEqual({
+      app: { revision: 0, value: app },
+      plugins: { revision: 0, value: [] },
+      runs: { revision: 0, value: [] },
+    });
     expect(changes).toEqual([]);
   });
 
@@ -28,7 +32,11 @@ describe('createMirror', () => {
     mirror.set('app', updatedApp);
 
     expect(changes).toEqual([{ slice: 'app', revision: 1, value: updatedApp }]);
-    expect(mirror.snapshot()).toEqual({ app: { revision: 1, value: updatedApp }, plugins: { revision: 0, value: [] } });
+    expect(mirror.snapshot()).toEqual({
+      app: { revision: 1, value: updatedApp },
+      plugins: { revision: 0, value: [] },
+      runs: { revision: 0, value: [] },
+    });
   });
 
   it('gives every change a revision above the last one', () => {
@@ -46,6 +54,10 @@ describe('createMirror', () => {
 
     mirror.set('app', updatedApp);
 
-    expect(snapshot).toEqual({ app: { revision: 0, value: app }, plugins: { revision: 0, value: [] } });
+    expect(snapshot).toEqual({
+      app: { revision: 0, value: app },
+      plugins: { revision: 0, value: [] },
+      runs: { revision: 0, value: [] },
+    });
   });
 });

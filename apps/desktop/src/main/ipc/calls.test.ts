@@ -9,6 +9,7 @@ const otherFrame = { processId: 5, routingId: 1 } as unknown as WebFrameMain;
 const snapshot = {
   app: { revision: 0, value: { name: 'Wissel', version: '0.0.0' } },
   plugins: { revision: 0, value: [] },
+  runs: { revision: 0, value: [] },
 };
 
 function registerSnapshot() {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createHostError } from '../plugin/host-error.js';
 import { definePlugin } from '../plugin/plugin.js';
 import { safeFileName } from '../rules/paths.js';
 import type { ManifestInput } from '../schemas/manifest/manifest.js';
@@ -189,25 +190,51 @@ describe('createTestContext', () => {
     expect(test.ctx.signal.reason).toBe('cancelled');
   });
 
+  it('rejects with an AbortError a call still running when the test cancels, and every call made after', async () => {
+    const test = createTestContext({ choose: () => new Promise<null>(() => undefined) });
+    const choice = test.ctx.ui.choose({ options: [{ id: 'a', label: 'A' }] });
+
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(test.choices).toHaveLength(1);
+
+    test.abort();
+
+    await expect(choice).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(test.ctx.files.write('film.json', '{}')).rejects.toMatchObject({ name: 'AbortError' });
+    expect(test.files).toEqual(new Map());
+  });
+
   describe('refuses what the host would refuse', () => {
     const test = createTestContext({ manifest, http: () => ({}) });
 
-    it('a Cookie header', async () => {
-      await expect(test.ctx.http.get('https://archive.org/', { headers: { Cookie: 'session=1' } })).rejects.toThrow(
-        /^ctx\.http\.request was refused:\n.*Cookie/s
-      );
+    it('a Cookie header, as invalid, with the issue', async () => {
+      await expect(
+        test.ctx.http.get('https://archive.org/', { headers: { Cookie: 'session=1' } })
+      ).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'invalid',
+        message: expect.stringMatching(/^ctx\.http\.request was refused:\n.*Cookie/s),
+        issues: [{ path: ['headers', 'Cookie'], message: 'A plugin may not set the Cookie header' }],
+      });
     });
 
-    it('a request to a site the plugin does not declare', async () => {
-      await expect(test.ctx.http.get('https://example.com/')).rejects.toThrow(
-        'ctx.http.request was refused: https://example.com/ is not on a site the plugin declares'
-      );
+    it('a request to a site the plugin does not declare, as forbidden', async () => {
+      await expect(test.ctx.http.get('https://example.com/')).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'forbidden',
+        message: 'ctx.http.request was refused: https://example.com/ is not on a site the plugin declares',
+      });
     });
 
-    it('a download from a site the plugin does not declare', async () => {
+    it('a download from a site the plugin does not declare, as forbidden', async () => {
       await expect(
         test.ctx.downloads.enqueue({ streams: [{ url: 'https://example.com/x.mp4' }], path: 'x.mp4' })
-      ).rejects.toThrow('ctx.downloads.enqueue was refused: https://example.com/x.mp4 is not on a site');
+      ).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'forbidden',
+        message: expect.stringMatching(/^ctx\.downloads\.enqueue was refused: https:\/\/example\.com\/x\.mp4 is not/),
+      });
     });
 
     it.each(['../../.ssh/id_rsa', '/etc/passwd', '.hidden'])('a file at %j', async (path) => {
@@ -233,6 +260,17 @@ describe('createTestContext', () => {
       expect(test.files).toEqual(new Map());
       expect(test.progress).toEqual([]);
     });
+  });
+
+  it('passes on the refusal a test answers a request with', async () => {
+    const refusal = createHostError({ code: 'network', message: 'The connection was reset' });
+    const test = createTestContext({
+      http: () => {
+        throw refusal;
+      },
+    });
+
+    await expect(test.ctx.http.get('https://a.org/')).rejects.toBe(refusal);
   });
 
   it('says so when a test gives no answer for a request or the picker', async () => {

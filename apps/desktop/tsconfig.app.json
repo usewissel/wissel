@@ -11,5 +11,5 @@
     // Interop Constraints
     "verbatimModuleSyntax": true
   },
-  "include": ["src/renderer", "src/preload", "src/shared"]
+  "include": ["src/renderer", "src/preload", "src/sandbox", "src/shared"]
 }

@@ -1,11 +1,12 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog, protocol } from 'electron';
+import { app, dialog, protocol } from 'electron';
 
 import { registerIpc } from './ipc';
 import { createMatching } from './matching';
 import { loadPlugins } from './plugins';
+import { createRuntime, createSandboxOpener, sandboxScheme } from './runtime';
 import { openDatabase } from './storage';
-import { createHostWindow, hostScheme, setUpHostSession, showHostWindow } from './window';
+import { createHostWindow, guardWebContents, hostScheme, setUpHostSession, showHostWindow } from './window';
 
 if (!app.isPackaged) {
   app.setPath('userData', join(app.getPath('appData'), 'Wissel Dev'));
@@ -15,7 +16,10 @@ if (!app.isPackaged) {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  protocol.registerSchemesAsPrivileged([hostScheme]);
+  protocol.registerSchemesAsPrivileged([hostScheme, sandboxScheme]);
+  // Chromium resolves a name a page prefetches past every session's proxy and request filter.
+  app.commandLine.appendSwitch('blink-settings', 'dnsPrefetchingEnabled=false');
+  guardWebContents(app);
 
   app
     .whenReady()
@@ -33,16 +37,17 @@ if (!app.requestSingleInstanceLock()) {
         database.close();
       });
 
+      const runtime = createRuntime({
+        plugins,
+        openSandbox: createSandboxOpener((id) => plugins.runnable(id)?.files),
+      });
+
       setUpHostSession(plugins);
-      registerIpc(plugins, createMatching(plugins));
+      registerIpc(plugins, createMatching(plugins), runtime);
       createHostWindow();
 
       app.on('second-instance', () => showHostWindow());
-      app.on('activate', () => {
-        if (BrowserWindow.getAllWindows().length === 0) {
-          createHostWindow();
-        }
-      });
+      app.on('activate', () => showHostWindow());
     })
     .catch((error: unknown) => {
       dialog.showErrorBox('Wissel could not start', errorText(error));

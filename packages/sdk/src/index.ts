@@ -1,3 +1,6 @@
+export { toChooseRequestData } from './plugin/choose-request.js';
+export { createHostError, isHostError } from './plugin/host-error.js';
+export type { HostError, HostErrorCode, HostErrorData, HostErrorIssue } from './plugin/host-error.js';
 export { toHttpResponse } from './plugin/http-response.js';
 export type { HttpResponse } from './plugin/http-response.js';
 export { safeFileName } from './rules/paths.js';

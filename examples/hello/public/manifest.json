@@ -1,0 +1,15 @@
+{
+  "id": "example.hello",
+  "version": "0.1.0",
+  "apiVersion": "^0.1.0",
+  "main": "plugin.js",
+  "icon": "icon.svg",
+  "locales": "locales",
+  "defaultLocale": "en",
+  "name": "%name%",
+  "description": "%description%",
+  "matches": ["https://example.com/*"],
+  "permissions": {
+    "sites": ["example.com"]
+  }
+}

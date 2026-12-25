@@ -1,0 +1,19 @@
+{
+  "name": "@wissel/example-hello",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The smallest Wissel plugin, for checking the plugin runtime by hand",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "prebuild": "npm run build -w @wissel/sdk",
+    "build": "vite build",
+    "prewatch": "npm run build -w @wissel/sdk",
+    "watch": "vite build --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@wissel/sdk": "*",
+    "vite": "^8.4.4"
+  }
+}

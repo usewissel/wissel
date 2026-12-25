@@ -1,25 +1,20 @@
-import * as z from 'zod';
-
+import { toChooseRequestData } from '../plugin/choose-request.js';
+import { createHostError } from '../plugin/host-error.js';
 import { toHttpResponse } from '../plugin/http-response.js';
 import type { HttpResponse } from '../plugin/http-response.js';
 import type { ChooseRequest, Context, SettingsOf } from '../plugin/plugin.js';
 import { sitesAllow } from '../rules/sites.js';
-import { relativePathSchema } from '../schemas/common.js';
-import { downloadRequestSchema, itemKeySchema } from '../schemas/context/downloads.js';
+import { parseContextCall } from '../schemas/context/calls.js';
+import type { ContextCallArgs, ContextCallName } from '../schemas/context/calls.js';
 import type { DownloadRequest } from '../schemas/context/downloads.js';
-import { httpRequestSchema, httpResponseSchema } from '../schemas/context/http.js';
+import { httpResponseSchema } from '../schemas/context/http.js';
 import type { HttpRequest } from '../schemas/context/http.js';
-import { progressSchema } from '../schemas/context/progress.js';
 import type { Progress } from '../schemas/context/progress.js';
-import { jsonValueSchema, storageKeySchema } from '../schemas/context/storage.js';
 import type { JsonValue } from '../schemas/context/storage.js';
-import { chooseRequestSchema } from '../schemas/context/ui.js';
 import type { ChoiceOption, ChooseRequestData } from '../schemas/context/ui.js';
 import { manifestSchema } from '../schemas/manifest/manifest.js';
 import type { Manifest, ManifestInput } from '../schemas/manifest/manifest.js';
 import type { SettingsValues } from '../schemas/manifest/settings.js';
-
-const fileWriteSchema = z.strictObject({ path: relativePathSchema, content: z.string() });
 
 /** A test's answer to a request: a `200` with an empty body, at the address requested, unless it says otherwise. */
 export interface TestResponse {
@@ -74,20 +69,25 @@ export interface TestContext<S extends SettingsOf<S> = SettingsValues> {
   /** The progress the plugin reported. */
   readonly progress: Progress[];
 
-  /** Aborts `ctx.signal`, as the user cancelling the call would. */
+  /**
+   * Aborts `ctx.signal`, as the user cancelling the call would. Calls the plugin makes from then on, and those it made
+   * that have not settled yet, reject with an `AbortError`.
+   */
   abort(reason?: unknown): void;
 }
 
 /**
  * Makes a context in which a plugin's code runs as it would in the host, without one. Every call is checked against
- * the same schemas the host parses it with, and refused the same way, so that a test fails where the host would
- * refuse the call. Progress that does not parse throws, where the host would drop it unseen.
+ * the same schemas the host parses it with, and refused the same way, with a `HostError`, so that a test fails where
+ * the host would refuse the call. Progress that does not parse throws, where the host would drop it unseen. Once the
+ * test aborts the signal, calls reject with an `AbortError`, as a cancelled call does.
  */
 export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
   options: TestContextOptions<S> = {}
 ): TestContext<S> {
   const manifest = options.manifest === undefined ? undefined : manifestSchema.parse(options.manifest);
   const controller = new AbortController();
+  const { signal } = controller;
   const downloaded = new Set(options.downloaded);
 
   const test: TestContext<S> = {
@@ -99,10 +99,10 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
     progress: [],
     abort: (reason) => controller.abort(reason),
     ctx: {
-      signal: controller.signal,
+      signal,
 
       progress(progress) {
-        test.progress.push(parse('ctx.progress', progressSchema, progress));
+        test.progress.push(parse('progress', progress));
       },
 
       http: {
@@ -111,34 +111,27 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
       },
 
       ui: {
-        async choose<O extends ChoiceOption>(request: ChooseRequest<O>): Promise<O | null> {
-          const shown = parse('ctx.ui.choose', chooseRequestSchema, {
-            title: request.title,
-            options: request.options.map(({ id, label, details, size, thumbnail }) => ({
-              id,
-              label,
-              details,
-              size,
-              thumbnail,
-            })),
+        choose<O extends ChoiceOption>(request: ChooseRequest<O>): Promise<O | null> {
+          return asHostCall(signal, async () => {
+            const shown = parse('ui.choose', toChooseRequestData(request));
+
+            test.choices.push(shown);
+
+            if (options.choose === undefined) {
+              throw new Error('ctx.ui.choose was called, but the test context was given no choose');
+            }
+
+            const id = await options.choose(shown);
+
+            return id === null ? null : findOption(request.options, id);
           });
-
-          test.choices.push(shown);
-
-          if (options.choose === undefined) {
-            throw new Error('ctx.ui.choose was called, but the test context was given no choose');
-          }
-
-          const id = await options.choose(shown);
-
-          return id === null ? null : findOption(request.options, id);
         },
       },
 
       downloads: {
         enqueue: (request) =>
-          asHostCall(() => {
-            const parsed = parse('ctx.downloads.enqueue', downloadRequestSchema, request);
+          asHostCall(signal, () => {
+            const parsed = parse('downloads.enqueue', request);
 
             for (const stream of parsed.streams) {
               checkSite(manifest, 'ctx.downloads.enqueue', stream.url);
@@ -148,15 +141,13 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
           }),
 
         downloaded: (keys) =>
-          asHostCall(() =>
-            parse('ctx.downloads.downloaded', z.array(itemKeySchema), keys).filter((key) => downloaded.has(key))
-          ),
+          asHostCall(signal, () => parse('downloads.downloaded', keys).filter((key) => downloaded.has(key))),
       },
 
       files: {
         write: (path, content) =>
-          asHostCall(() => {
-            const file = parse('ctx.files.write', fileWriteSchema, { path, content });
+          asHostCall(signal, () => {
+            const file = parse('files.write', { path, content });
 
             test.files.set(file.path, file.content);
           }),
@@ -164,31 +155,37 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
 
       storage: {
         get: (key) =>
-          asHostCall(() => {
-            const value = test.storage.get(parse('ctx.storage.get', storageKeySchema, key));
+          asHostCall(signal, () => {
+            const value = test.storage.get(parse('storage.get', key));
 
             return value === undefined ? undefined : structuredClone(value);
           }),
 
         set: (key, value) =>
-          asHostCall(() => {
-            test.storage.set(
-              parse('ctx.storage.set', storageKeySchema, key),
-              parse('ctx.storage.set', jsonValueSchema, value)
-            );
+          asHostCall(signal, () => {
+            const entry = parse('storage.set', { key, value });
+
+            test.storage.set(entry.key, entry.value);
           }),
 
         delete: (key) =>
-          asHostCall(() => {
-            test.storage.delete(parse('ctx.storage.delete', storageKeySchema, key));
+          asHostCall(signal, () => {
+            test.storage.delete(parse('storage.delete', key));
           }),
 
-        keys: () => asHostCall(() => [...test.storage.keys()]),
+        keys: () =>
+          asHostCall(signal, () => {
+            parse('storage.keys', undefined);
+
+            return [...test.storage.keys()];
+          }),
       },
 
       settings: {
         get: () =>
-          asHostCall(() => {
+          asHostCall(signal, () => {
+            parse('settings.get', undefined);
+
             const defaults = Object.fromEntries(
               (manifest?.settings ?? []).map((setting) => [setting.key, setting.default])
             );
@@ -199,40 +196,66 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
     },
   };
 
-  async function makeRequest(request: HttpRequest): Promise<HttpResponse> {
-    const parsed = parse('ctx.http.request', httpRequestSchema, request);
+  function makeRequest(request: HttpRequest): Promise<HttpResponse> {
+    return asHostCall(signal, async () => {
+      const parsed = parse('http.request', request);
 
-    checkSite(manifest, 'ctx.http.request', parsed.url);
-    test.requests.push(parsed);
+      checkSite(manifest, 'ctx.http.request', parsed.url);
+      test.requests.push(parsed);
 
-    if (options.http === undefined) {
-      throw new Error('ctx.http.request was called, but the test context was given no http');
-    }
+      if (options.http === undefined) {
+        throw new Error('ctx.http.request was called, but the test context was given no http');
+      }
 
-    return toHttpResponse(toResponseData(await options.http(parsed), parsed.url));
+      return toHttpResponse(toResponseData(await options.http(parsed), parsed.url));
+    });
   }
 
   return test;
 }
 
-/** Runs `work` as a call to the host runs: later, with its result or its error delivered through the promise. */
-function asHostCall<T>(work: () => T): Promise<T> {
-  return Promise.resolve().then(work);
-}
-
-function parse<T extends z.ZodType>(call: string, schema: T, value: unknown): z.output<T> {
-  const result = schema.safeParse(value);
-
-  if (!result.success) {
-    throw new Error(`${call} was refused:\n${z.prettifyError(result.error)}`, { cause: result.error });
+/**
+ * Runs `work` as a call to the host runs: later, with its result or its error delivered through the promise. A call
+ * made once `signal` is aborted does not run and rejects with an `AbortError`, and so does one still running when it
+ * is aborted.
+ */
+function asHostCall<T>(signal: AbortSignal, work: () => T | Promise<T>): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(cancelled());
   }
 
-  return result.data;
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(cancelled());
+
+    signal.addEventListener('abort', abort, { once: true });
+    Promise.resolve()
+      .then(work)
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+function cancelled(): DOMException {
+  return new DOMException('The call was cancelled', 'AbortError');
+}
+
+/** The arguments of the call `name` as they parse, or the host's refusal thrown if they do not. */
+function parse<Name extends ContextCallName>(name: Name, args: unknown): ContextCallArgs<Name> {
+  const parsed = parseContextCall(name, args);
+
+  if (!parsed.ok) {
+    throw createHostError(parsed.error);
+  }
+
+  return parsed.call.args as ContextCallArgs<Name>;
 }
 
 function checkSite(manifest: Manifest | undefined, call: string, url: string): void {
   if (manifest !== undefined && !sitesAllow(manifest.permissions.sites, new URL(url).hostname)) {
-    throw new Error(`${call} was refused: ${url} is not on a site the plugin declares`);
+    throw createHostError({
+      code: 'forbidden',
+      message: `${call} was refused: ${url} is not on a site the plugin declares`,
+    });
   }
 }
 

@@ -13,11 +13,11 @@ const sdkStandsAlone = {
  */
 const mainModuleImports = {
   downloads: [],
-  ipc: ['matching', 'plugins', 'window'],
+  ipc: ['matching', 'plugins', 'runtime', 'window'],
   matching: ['plugins'],
   plugins: ['storage'],
   postprocess: [],
-  runtime: [],
+  runtime: ['plugins'],
   sessions: [],
   settings: [],
   storage: [],
@@ -51,7 +51,15 @@ function modulesNotImportedBy(module) {
 
 const electronAndNode = {
   regex: '^(electron(/.*)?|node:.*)$',
-  message: 'Code that runs in the host interface, a sandboxed Chromium page, reaches neither Electron nor Node.',
+  message:
+    'Code that runs in a sandboxed Chromium page, the host interface or a sandbox, reaches neither Electron nor Node.',
+};
+
+const zodAtRunTime = {
+  regex: '^zod(/|$)|^@wissel/sdk/(schemas|testing)$|(^|/)shared/sandbox/messages$',
+  allowTypeImports: true,
+  message:
+    'zod stays outside the bundles of preloads and of the sandbox, so what imports it is imported only as types.',
 };
 
 export default defineConfig(
@@ -89,6 +97,23 @@ export default defineConfig(
     },
   },
   {
+    files: ['examples/*/src/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!\\.|@wissel/sdk$)',
+              message:
+                'A plugin in examples/ imports only @wissel/sdk, as a plugin outside this repository would (ADR-0018).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['apps/desktop/src/main/**'],
     rules: {
       'no-restricted-imports': ['error', { patterns: [otherProcesses('preload', 'renderer'), mainModuleInternals] }],
@@ -106,14 +131,23 @@ export default defineConfig(
   {
     files: ['apps/desktop/src/preload/**'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'renderer')] }],
+      'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'renderer', 'sandbox'), zodAtRunTime] }],
     },
   },
   {
     files: ['apps/desktop/src/renderer/**'],
     extends: [reactConfig],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'preload'), electronAndNode] }],
+      'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'preload', 'sandbox'), electronAndNode] }],
+    },
+  },
+  {
+    files: ['apps/desktop/src/sandbox/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [otherProcesses('main', 'preload', 'renderer'), electronAndNode, zodAtRunTime] },
+      ],
     },
   },
   {
@@ -121,7 +155,7 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': [
         'error',
-        { patterns: [otherProcesses('main', 'preload', 'renderer'), electronAndNode] },
+        { patterns: [otherProcesses('main', 'preload', 'renderer', 'sandbox'), electronAndNode] },
       ],
     },
   },

@@ -10,6 +10,8 @@ import classes from './plugin-cards.module.css';
 interface PluginCardsProps {
   /** The ids of the plugins that fit the link in the field, in the order to show them, or `null` with no link. */
   fitting: readonly string[] | null;
+  /** The link in the field, which every card offers to open with its plugin, or `null` with none to open. */
+  url: string | null;
   /** Shows a plugin held for review again, as one asking for access the user has not granted is. */
   onReview: (outcome: ShownOutcome) => void;
 }
@@ -18,7 +20,7 @@ interface PluginCardsProps {
  * The installed plugins: with a link in the field, those that fit it, in the order given; with none, every one, in the
  * order they were first installed.
  */
-export function PluginCards({ fitting, onReview }: PluginCardsProps) {
+export function PluginCards({ fitting, url, onReview }: PluginCardsProps) {
   const { t } = useTranslation();
   const installed = useHostStore((state) => state.plugins);
   const byId = new Map(installed.map((plugin) => [plugin.id, plugin]));
@@ -35,7 +37,7 @@ export function PluginCards({ fitting, onReview }: PluginCardsProps) {
   return (
     <section className={classes.cards} aria-label={t('home.plugins.label')}>
       {plugins.map((plugin) => (
-        <PluginCard key={plugin.id} plugin={plugin} onReview={onReview} />
+        <PluginCard key={plugin.id} plugin={plugin} url={url} onReview={onReview} />
       ))}
     </section>
   );
