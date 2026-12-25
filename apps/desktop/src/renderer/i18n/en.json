@@ -5,11 +5,15 @@
   "home": {
     "link": {
       "label": "Link",
-      "placeholder": "Paste or drop a link"
+      "placeholder": "Paste or drop a link",
+      "notALink": "This is not a link. Wissel takes http and https links.",
+      "tooLong": "This link is too long. Wissel takes links of up to {{max}} characters.",
+      "several": "Wissel takes one link at a time, and uses the first of these {{total}}."
     },
     "plugins": {
       "label": "Plugins",
       "empty": "No plugins are installed yet.",
+      "noMatch": "No installed plugin handles this link.",
       "installFromFile": "Install from file…",
       "loadFromFolder": "Load from folder…",
       "failed": "Something went wrong: {{message}}",
