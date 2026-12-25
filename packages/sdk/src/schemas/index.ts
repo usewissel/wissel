@@ -1,6 +1,12 @@
 export { relativePathSchema } from './common.js';
 export { contextCalls, parseContextCall } from './context/calls.js';
-export type { ContextCall, ContextCallArgs, ContextCallName, ContextCallParse } from './context/calls.js';
+export type {
+  ContextCall,
+  ContextCallArgs,
+  ContextCallName,
+  ContextCallParse,
+  ContextCallResult,
+} from './context/calls.js';
 export { downloadRequestSchema, itemKeySchema, streamSchema } from './context/downloads.js';
 export { headersSchema, httpRequestSchema, httpResponseSchema } from './context/http.js';
 export { localeFileSchema } from './manifest/locale.js';

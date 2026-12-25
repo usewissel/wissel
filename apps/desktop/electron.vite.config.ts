@@ -25,7 +25,10 @@ export default defineConfig({
   preload: {
     build: {
       rolldownOptions: {
-        input: { host: resolve(import.meta.dirname, 'src/preload/host.ts') },
+        input: {
+          host: resolve(import.meta.dirname, 'src/preload/host.ts'),
+          sandbox: resolve(import.meta.dirname, 'src/preload/sandbox.ts'),
+        },
         output: { format: 'cjs' },
       },
     },

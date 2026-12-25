@@ -34,6 +34,9 @@ export type ContextCallName = keyof typeof contextCalls;
 /** The arguments of the call `Name` as they parse. */
 export type ContextCallArgs<Name extends ContextCallName> = z.output<(typeof contextCalls)[Name]['args']>;
 
+/** What the host answers the call `Name` with. */
+export type ContextCallResult<Name extends ContextCallName> = z.output<(typeof contextCalls)[Name]['result']>;
+
 /** A call of the context whose arguments parse, by its name. */
 export type ContextCall<Name extends ContextCallName = ContextCallName> = {
   [N in Name]: { name: N; args: ContextCallArgs<N> };
