@@ -523,6 +523,37 @@ describe('loadPlugins', () => {
     expect(await plugins.reviewIcon(token)).toBeUndefined();
   });
 
+  it('gives the match patterns of the plugins whose files pass the check, switched on or off', async () => {
+    const { watchers, open } = setUp();
+    const plugins = await open();
+    const folder = await writeFolder('plugin');
+    const wider = {
+      ...manifest,
+      matches: ['https://archive.org/details/*', 'https://example.com/*'],
+      permissions: { sites: ['archive.org', 'example.com'] },
+    };
+
+    await install(plugins, plugins.reviewFolder(folder));
+    await plugins.setEnabled(ID, false);
+
+    expect(plugins.patterns()).toEqual([{ id: ID, revision: 1, matches: manifest.matches }]);
+
+    await writeFile(join(folder, 'manifest.json'), JSON.stringify(wider));
+    await watchers.get(folder)?.();
+
+    expect(plugins.list()).toMatchObject([{ status: { kind: 'needs-consent' } }]);
+    expect(plugins.patterns()).toEqual([{ id: ID, revision: 2, matches: wider.matches }]);
+
+    await writeFile(join(folder, 'manifest.json'), '{');
+    await watchers.get(folder)?.();
+
+    expect(plugins.patterns()).toEqual([]);
+
+    await writeFile(join(folder, 'manifest.json'), JSON.stringify(manifest));
+
+    expect((await open({ appVersion: '0.2.0' })).patterns()).toEqual([]);
+  });
+
   it('tells its listeners of every change, until they stop listening', async () => {
     const plugins = await setUp().open();
     let changes = 0;
