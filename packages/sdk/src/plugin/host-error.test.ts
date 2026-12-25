@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createHostError, isHostError } from './host-error.js';
+import { createHostError, isHostError, isHostErrorCode } from './host-error.js';
 
 describe('createHostError', () => {
   it('builds an Error named HostError that carries the refusal', () => {
@@ -30,13 +30,31 @@ describe('isHostError', () => {
     expect(isHostError({ name: 'HostError', code: 'forbidden', message: 'Refused' })).toBe(true);
   });
 
+  it('tells a refusal with a code this version does not know, as a later host may send', () => {
+    expect(isHostError(Object.assign(new Error('Refused'), { name: 'HostError', code: 'busy' }))).toBe(true);
+  });
+
   it.each([
     ['an error with another name', Object.assign(new Error('Refused'), { code: 'invalid' })],
-    ['an error with an unknown code', Object.assign(new Error('Refused'), { name: 'HostError', code: 'busy' })],
+    ['an error named HostError without a code', Object.assign(new Error('Refused'), { name: 'HostError' })],
+    [
+      'an error named HostError with a code that is no text',
+      Object.assign(new Error('Refused'), { name: 'HostError', code: 7 }),
+    ],
     ['an AbortError', new DOMException('The call was cancelled', 'AbortError')],
     ['a string', 'HostError'],
     ['null', null],
   ])('does not take %s for one', (_, error) => {
     expect(isHostError(error)).toBe(false);
+  });
+});
+
+describe('isHostErrorCode', () => {
+  it.each(['invalid', 'forbidden', 'network', 'internal'])('knows %j', (code) => {
+    expect(isHostErrorCode(code)).toBe(true);
+  });
+
+  it.each(['busy', 'Invalid', '', 7, undefined])('does not know %j', (code) => {
+    expect(isHostErrorCode(code)).toBe(false);
   });
 });

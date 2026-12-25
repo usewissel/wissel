@@ -1,4 +1,4 @@
-import { isHostError } from '@wissel/sdk';
+import { isHostError, isHostErrorCode } from '@wissel/sdk';
 import { parseContextCall } from '@wissel/sdk/schemas';
 import type { ContextCallArgs, ContextCallName, ContextCallResult } from '@wissel/sdk/schemas';
 
@@ -12,7 +12,8 @@ export type ResultMessage = Extract<HostMessage, { type: 'result' }>;
 
 /**
  * The calls of the context the host carries out, by name. A handler resolves with the call's result, or rejects with a
- * `HostError` that the plugin receives as it is; any other rejection reaches the plugin as `internal`.
+ * `HostError` of a code the contract knows, which the plugin receives as it is; any other rejection reaches the plugin
+ * as `internal`.
  */
 export type CallHandlers = {
   [Name in ContextCallName]?: (args: ContextCallArgs<Name>) => Promise<ContextCallResult<Name>>;
@@ -47,7 +48,7 @@ export async function answerCall(call: CallMessage, live: boolean, handlers: Cal
   try {
     return { type: 'result', call: call.call, ok: true, value: await handler(args) };
   } catch (error) {
-    if (isHostError(error)) {
+    if (isHostError(error) && isHostErrorCode(error.code)) {
       const { code, message, issues } = error;
 
       return refused(call, { name: 'HostError', code, message, ...(issues && { issues }) });

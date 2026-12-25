@@ -62,6 +62,7 @@ describe('answerCall', () => {
     const handlers: CallHandlers = {
       'http.request': () => Promise.reject(createHostError({ code: 'network', message: 'The connection was reset' })),
       'storage.keys': () => Promise.reject(new Error('The database is locked')),
+      'settings.get': () => Promise.reject(Object.assign(new Error('Busy'), { name: 'HostError', code: 'busy' })),
     };
 
     expect(await answerCall(call('http.request', { url: 'https://archive.org/' }), true, handlers)).toMatchObject({
@@ -73,6 +74,10 @@ describe('answerCall', () => {
       call: 7,
       ok: false,
       error: { name: 'HostError', code: 'internal', message: 'ctx.storage.keys failed in the host' },
+    });
+    expect(await answerCall(call('settings.get', undefined), true, handlers)).toMatchObject({
+      ok: false,
+      error: { name: 'HostError', code: 'internal', message: 'ctx.settings.get failed in the host' },
     });
   });
 });
