@@ -57,6 +57,15 @@ export interface PluginPatterns {
   matches: readonly string[];
 }
 
+/** An installed plugin that may run: its code, among its files as they read at `revision`. */
+export interface RunnablePlugin {
+  id: string;
+  revision: number;
+  /** The path of the plugin's code among its files. */
+  main: string;
+  files: PluginFiles;
+}
+
 /** The icon of a plugin: its bytes and their content type. */
 export interface PluginIcon {
   bytes: Uint8Array;
@@ -85,6 +94,8 @@ export interface Plugins {
    * first installed.
    */
   patterns(): PluginPatterns[];
+  /** The installed plugin `id` as it may run, while it is switched on and ready. */
+  runnable(id: string): RunnablePlugin | undefined;
   /** Calls `listener` after every change to the installed plugins, until the returned function is called. */
   onChange(listener: () => void): () => void;
   /** Checks the archive in the file `file` and holds it for review, in place of the plugin held before. */
@@ -276,6 +287,15 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
 
         return plugin ? [{ id: entry.record.id, revision: entry.revision, matches: plugin.manifest.matches }] : [];
       }),
+    runnable(id) {
+      const entry = entries.get(id);
+
+      if (!entry?.record.enabled || !entry.check.ok || statusOf(entry.record, entry.check).kind !== 'ready') {
+        return undefined;
+      }
+
+      return { id, revision: entry.revision, main: entry.check.plugin.manifest.main, files: entry.files };
+    },
     onChange(listener) {
       listeners.add(listener);
 

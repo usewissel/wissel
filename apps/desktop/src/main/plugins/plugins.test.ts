@@ -567,6 +567,45 @@ describe('loadPlugins', () => {
     expect((await open({ appVersion: '0.2.0' })).patterns()).toEqual([]);
   });
 
+  it('gives a plugin to run, with its code among its files, only while it is switched on and ready', async () => {
+    const { watchers, open } = setUp();
+    const plugins = await open();
+    const folder = await writeFolder('plugin');
+    const wider = { ...manifest, permissions: { sites: ['archive.org', 'example.com'] } };
+
+    expect(plugins.runnable(ID)).toBeUndefined();
+
+    await install(plugins, plugins.reviewFolder(folder));
+
+    const runnable = plugins.runnable(ID);
+    const code = await runnable?.files.read('plugin.js');
+
+    expect(runnable).toMatchObject({ id: ID, revision: 1, main: 'plugin.js' });
+    expect(code?.ok && new TextDecoder().decode(code.bytes)).toBe('export default {};');
+
+    await plugins.setEnabled(ID, false);
+
+    expect(plugins.runnable(ID)).toBeUndefined();
+
+    await plugins.setEnabled(ID, true);
+    await writeFile(join(folder, 'manifest.json'), JSON.stringify(wider));
+    await watchers.get(folder)?.();
+
+    expect(plugins.list()).toMatchObject([{ status: { kind: 'needs-consent' } }]);
+    expect(plugins.runnable(ID)).toBeUndefined();
+
+    await writeFile(join(folder, 'manifest.json'), '{');
+    await watchers.get(folder)?.();
+
+    expect(plugins.runnable(ID)).toBeUndefined();
+
+    await writeFile(join(folder, 'manifest.json'), JSON.stringify(manifest));
+    await watchers.get(folder)?.();
+
+    expect(plugins.runnable(ID)).toMatchObject({ revision: 4 });
+    expect((await open({ appVersion: '0.2.0' })).runnable(ID)).toBeUndefined();
+  });
+
   it('tells its listeners of every change, until they stop listening', async () => {
     const plugins = await setUp().open();
     let changes = 0;
