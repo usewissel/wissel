@@ -4,6 +4,7 @@ node_modules
 # builds
 out
 dist
+/apps/desktop/vendor
 
 # testing
 coverage
