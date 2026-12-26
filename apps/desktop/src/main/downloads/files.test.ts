@@ -196,6 +196,74 @@ describe('createDownloadFolders', () => {
     });
   });
 
+  describe('downloads put together', () => {
+    /** Makes the partial folder of the item `id`, with a file of `content` for each of its streams. */
+    async function downloadedStreams(id: number, ...contents: string[]): Promise<string> {
+      const folder = await folders.openFolder(id);
+
+      for (const [index, content] of contents.entries()) {
+        const partial = await folders.create(join(folder, String(index)));
+
+        await partial.append(encoder.encode(content));
+        await partial.close();
+      }
+
+      return folder;
+    }
+
+    it('makes the partial folder of an item, with a file for each stream, none of them marked', async () => {
+      const folder = await downloadedStreams(1, 'video', 'audio');
+
+      expect(folder).toBe(join(root, '.partial', '1'));
+      expect(await namesIn(folder)).toEqual(['0', '1']);
+      expect(await readFile(join(folder, '1'), 'utf8')).toBe('audio');
+      expect(marked).toEqual([]);
+    });
+
+    it('saves the result, marked first, at a free name, and deletes the partial folder', async () => {
+      const folder = await downloadedStreams(1, 'video', 'audio');
+
+      await writeFile(join(folder, 'result'), 'a film');
+      await mkdir(inPlugin(), { recursive: true });
+      await writeFile(inPlugin('film.mkv'), 'another film');
+
+      await expect(folders.saveResult(1, join(folder, 'result'), folders.folderOf(PLUGIN), 'film.mkv')).resolves.toBe(
+        'film (2).mkv'
+      );
+
+      expect(marked).toEqual([{ file: join(folder, 'result'), size: 6 }]);
+      expect(await readFile(inPlugin('film (2).mkv'), 'utf8')).toBe('a film');
+      expect(await namesIn(join(root, '.partial'))).toEqual([]);
+    });
+
+    it('saves no result it cannot mark', async () => {
+      const folder = await downloadedStreams(1, 'video');
+
+      await writeFile(join(folder, 'result'), 'a film');
+      mark = () => Promise.reject(new Error('xattr failed'));
+
+      await expect(folders.saveResult(1, join(folder, 'result'), folders.folderOf(PLUGIN), 'film.mkv')).rejects.toThrow(
+        'xattr failed'
+      );
+      await expect(stat(inPlugin())).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('discards a partial folder with its files, and lets one already gone be', async () => {
+      await downloadedStreams(1, 'video', 'audio');
+
+      await folders.discard(1);
+      await folders.discard(1);
+
+      expect(await namesIn(join(root, '.partial'))).toEqual([]);
+    });
+
+    it('refuses a stream file that is there already', async () => {
+      const folder = await downloadedStreams(1, 'video');
+
+      await expect(folders.create(join(folder, '0'))).rejects.toMatchObject({ code: 'EEXIST' });
+    });
+  });
+
   describe('the first access to the root', () => {
     it('clears what an earlier run left in the partial folder before the first partial file of this run', async () => {
       await mkdir(join(root, '.partial'), { recursive: true });
