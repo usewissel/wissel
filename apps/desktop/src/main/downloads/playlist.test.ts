@@ -360,6 +360,23 @@ describe('parsePlaylist', () => {
     });
   });
 
+  it('refuses short addresses that come to more than 32 MiB once resolved against a long address of the playlist', () => {
+    const long = `https://cdn.archive.org/${'p'.repeat(8000)}/index.m3u8`;
+    const lines = Array.from({ length: 4500 }, (_, index) => `#EXTINF:1,\ns${index}`);
+
+    expect(parsePlaylist(playlist(...lines, '#EXT-X-ENDLIST'), ADDRESS).segments).toHaveLength(4500);
+    expect(() => parsePlaylist(playlist(...lines, '#EXT-X-ENDLIST'), long)).toThrow(
+      expect.objectContaining({ reason: 'too-large', message: expect.stringMatching(/more than 32 MiB/) })
+    );
+  });
+
+  it('counts a key that many segments share once', () => {
+    const key = `#EXT-X-KEY:METHOD=AES-128,URI="https://keys.archive.org/${'k'.repeat(8000)}"`;
+    const lines = Array.from({ length: 4500 }, (_, index) => `#EXTINF:1,\ns${index}`);
+
+    expect(parsePlaylist(playlist(key, ...lines, '#EXT-X-ENDLIST'), ADDRESS).segments).toHaveLength(4500);
+  });
+
   it('refuses with a PlaylistError', () => {
     expect(refusal(playlist('#EXT-X-ENDLIST'))).toBeInstanceOf(PlaylistError);
   });

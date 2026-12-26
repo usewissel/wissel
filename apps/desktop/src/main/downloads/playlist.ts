@@ -1,6 +1,12 @@
 /** The most segments a media playlist the host fetches may hold. */
 export const MAX_SEGMENTS = 100_000;
 
+/**
+ * The most characters the addresses of a media playlist may come to once resolved, all together: a short relative
+ * address under a long address of its playlist resolves to a long one, and the host keeps them while it downloads.
+ */
+export const MAX_ADDRESSES_LENGTH = 32 * 2 ** 20;
+
 /** The longest address the host fetches for a playlist, as for a stream of a download request. */
 const MAX_URL_LENGTH = 8192;
 
@@ -55,7 +61,8 @@ export class PlaylistError extends Error {
  * AES-128 in the `identity` key format. Relative addresses are resolved against `url`. Throws a `PlaylistError` for
  * any other playlist: a master playlist, a live one, one encrypted otherwise, one with variables (`EXT-X-DEFINE`) or
  * gaps (`EXT-X-GAP`), one whose initialisation segment changes on the way, one with an address that is not `http:` or
- * `https:` or longer than 8192 characters, and one of more than `MAX_SEGMENTS` segments.
+ * `https:` or longer than 8192 characters, one of more than `MAX_SEGMENTS` segments, and one whose addresses come to
+ * more than `MAX_ADDRESSES_LENGTH` characters once resolved.
  */
 export function parsePlaylist(text: string, url: string): MediaPlaylist {
   const lines = text
@@ -94,11 +101,13 @@ interface Reading {
   key?: { url: string; iv?: Uint8Array };
   /** What the tags since the last segment tell of the next: its duration, and its byte range. */
   next: { duration?: number; range?: ByteRange; rangeFollows?: boolean };
+  /** The characters of the addresses kept so far, resolved: each segment's, and each key's and initialisation segment's once. */
+  addressesLength: number;
 }
 
 /** The segments of `lines`, the lines of the media playlist at `url`, which has ended. */
 function readSegments(lines: readonly string[], url: string): MediaPlaylist {
-  const reading: Reading = { url, segments: [], sequence: 0, duration: 0, next: {} };
+  const reading: Reading = { url, segments: [], sequence: 0, duration: 0, next: {}, addressesLength: 0 };
 
   for (const line of lines.slice(1)) {
     if (line.startsWith('#')) {
@@ -128,7 +137,7 @@ function readSegment(reading: Reading, address: string): void {
     throw new PlaylistError('too-large', `${url} holds more than ${MAX_SEGMENTS} segments`);
   }
 
-  const segmentUrl = resolve(address, url);
+  const segmentUrl = keep(reading, resolve(address, url));
 
   if (next.rangeFollows && segments.at(-1)?.url !== segmentUrl) {
     throw new PlaylistError('invalid', `${url} continues the byte range of another resource than its segment's`);
@@ -156,7 +165,13 @@ function readTag(reading: Reading, line: string): void {
     reading.next.range = byteRange(value, segments.at(-1), url);
     reading.next.rangeFollows = !value.includes('@') && segments.length > 0;
   } else if (tag === '#EXT-X-KEY') {
-    reading.key = keyOf(attributes(value), url);
+    const key = keyOf(attributes(value), url);
+
+    if (key) {
+      keep(reading, key.url);
+    }
+
+    reading.key = key;
   } else if (tag === '#EXT-X-MAP') {
     const key = nextKey(reading);
 
@@ -184,6 +199,7 @@ function readMap(reading: Reading, map: PlaylistResource): void {
   const { url, segments } = reading;
 
   if (reading.map === undefined && segments.length === 0) {
+    keep(reading, map.url);
     reading.map = map;
     return;
   }
@@ -191,6 +207,23 @@ function readMap(reading: Reading, map: PlaylistResource): void {
   if (reading.map === undefined || reading.map.url !== map.url || !sameRange(reading.map.range, map.range)) {
     throw new PlaylistError('invalid', `${url} changes its initialisation segment on the way`);
   }
+}
+
+/**
+ * `address`, a resolved address the reading keeps, counted towards the characters its addresses come to; refused as
+ * `too-large` once they come to more than `MAX_ADDRESSES_LENGTH`.
+ */
+function keep(reading: Reading, address: string): string {
+  reading.addressesLength += address.length;
+
+  if (reading.addressesLength > MAX_ADDRESSES_LENGTH) {
+    throw new PlaylistError(
+      'too-large',
+      `${reading.url} names addresses that come to more than 32 MiB once resolved against its own`
+    );
+  }
+
+  return address;
 }
 
 /** The duration in seconds `value`, what follows `#EXTINF:`, tells before its comma. */
