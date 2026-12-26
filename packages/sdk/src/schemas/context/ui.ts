@@ -7,19 +7,34 @@ import { addRepeatIssues, httpUrlSchema } from '../common.js';
  * the next, so that the host can remember a choice. The thumbnail is fetched by the host in the plugin's session.
  */
 export const choiceOptionSchema = z.strictObject({
-  id: z.string().min(1),
-  label: z.string().min(1),
-  details: z.string().optional(),
+  id: z.string().min(1).max(200),
+  label: z.string().min(1).max(200),
+  details: z.string().max(500).optional(),
   size: z.int().nonnegative().optional(),
-  thumbnail: httpUrlSchema.optional(),
+  thumbnail: httpUrlSchema.max(8192).optional(),
 });
 
-/** What the plugin asks the user to choose from, one option at a time (`ctx.ui.choose`). */
+/**
+ * The question a picker asks, under which the host remembers the user's answer for the plugin, such as `quality`:
+ * lower-case Latin letters, digits and `-`. It names the question, the same from one link to the next, never a thing
+ * a link leads to, such as an item's id.
+ */
+const rememberAsSchema = z
+  .string()
+  .max(64)
+  .regex(/^[a-z0-9-]+$/);
+
+/**
+ * What the plugin asks the user to choose from, one option at a time (`ctx.ui.choose`): at most 100 options, a choice
+ * among more belonging on the plugin's own screen. Only a request with `rememberAs` lets the user have the host
+ * remember the answer, and the host then may answer it without showing anything.
+ */
 export const chooseRequestSchema = z.strictObject({
-  title: z.string().optional(),
+  title: z.string().max(300).optional(),
   options: z
     .array(choiceOptionSchema)
     .min(1)
+    .max(100)
     .superRefine((options, ctx) => {
       addRepeatIssues(
         options.map((option) => option.id),
@@ -27,6 +42,7 @@ export const chooseRequestSchema = z.strictObject({
         (index) => [index, 'id']
       );
     }),
+  rememberAs: rememberAsSchema.optional(),
 });
 
 /** The host's answer: the id of the option the user chose, or `null` if the picker was dismissed. */

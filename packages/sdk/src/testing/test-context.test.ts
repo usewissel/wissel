@@ -128,6 +128,14 @@ describe('createTestContext', () => {
     expect(test.downloads).toEqual([]);
   });
 
+  it('shows the test the question the answer is to be remembered under', async () => {
+    const test = createTestContext({ choose: (request) => (request.rememberAs === 'quality' ? 'a' : null) });
+    const option = { id: 'a', label: 'A', url: 'https://archive.org/a.mp4' };
+
+    await expect(test.ctx.ui.choose({ options: [option], rememberAs: 'quality' })).resolves.toBe(option);
+    expect(test.choices).toEqual([{ options: [{ id: 'a', label: 'A' }], rememberAs: 'quality' }]);
+  });
+
   it('refuses a chosen id that is not one of the options', async () => {
     const test = createTestContext({ choose: () => 'nope' });
 
