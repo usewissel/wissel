@@ -168,6 +168,18 @@ describe('fetchPlaylist', () => {
 });
 
 describe('playlistAddresses', () => {
+  it('tells the key of an encrypted initialisation segment before it', () => {
+    const key = { url: `${BASE}/key`, iv: new Uint8Array(16) };
+
+    expect(
+      playlistAddresses({
+        map: { url: `${BASE}/init.mp4`, key },
+        segments: [{ url: `${BASE}/0.m4s`, key }],
+        duration: 6,
+      })
+    ).toEqual([`${BASE}/key`, `${BASE}/init.mp4`, `${BASE}/key`, `${BASE}/0.m4s`]);
+  });
+
   const playlist: MediaPlaylist = {
     map: { url: `${BASE}/init.mp4` },
     segments: [{ url: `${BASE}/0.m4s`, key: { url: `${BASE}/key`, iv: new Uint8Array(16) } }, { url: `${BASE}/1.m4s` }],
@@ -292,6 +304,54 @@ describe('fetchSegments', () => {
         () => undefined
       )
     ).rejects.toMatchObject({ reason: 'invalid', message: expect.stringMatching(/is not an AES-128 key/) });
+  });
+
+  it('decrypts an initialisation segment encrypted with AES-128, with the key its segments share', async () => {
+    const file = memoryFile();
+    const key = new Uint8Array(16).fill(6);
+    const iv = new Uint8Array(16).fill(8);
+
+    answer(`${BASE}/key`, { body: key });
+    answer(`${BASE}/init.mp4`, { body: encrypt('init|', key, iv) });
+    answer(`${BASE}/0.m4s`, { body: encrypt('zero', key, iv) });
+
+    await fetchSegments(
+      fetchWith(),
+      {
+        map: { url: `${BASE}/init.mp4`, key: { url: `${BASE}/key`, iv } },
+        segments: [{ url: `${BASE}/0.m4s`, key: { url: `${BASE}/key`, iv } }],
+        duration: 6,
+      },
+      file,
+      () => undefined
+    );
+
+    expect(Buffer.from(file.bytes()).toString()).toBe('init|zero');
+    expect(requests.map((made) => made.url)).toEqual([`${BASE}/key`, `${BASE}/init.mp4`, `${BASE}/0.m4s`]);
+  });
+
+  it('decrypts the byte range of an encrypted initialisation segment', async () => {
+    const file = memoryFile();
+    const key = new Uint8Array(16).fill(6);
+    const iv = new Uint8Array(16).fill(5);
+    const init = encrypt('init', key, iv);
+
+    answer(`${BASE}/key`, { body: key });
+    answer(`${BASE}/main.mp4 bytes=0-${init.length - 1}`, { status: 206, body: init });
+    answer(`${BASE}/main.mp4 bytes=${init.length}-${init.length + 3}`, { status: 206, body: 'zero' });
+
+    await fetchSegments(
+      fetchWith(),
+      {
+        map: { url: `${BASE}/main.mp4`, range: { offset: 0, length: init.length }, key: { url: `${BASE}/key`, iv } },
+        segments: [{ url: `${BASE}/main.mp4`, range: { offset: init.length, length: 4 } }],
+        duration: 6,
+      },
+      file,
+      () => undefined
+    );
+
+    expect(Buffer.from(file.bytes()).toString()).toBe('initzero');
   });
 
   it('refuses a segment its key does not decrypt as invalid', async () => {

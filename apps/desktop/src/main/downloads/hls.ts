@@ -4,7 +4,7 @@ import { createHostError, isHostError } from '@wissel/sdk';
 import type { StreamHead, StreamSink } from './downloads';
 import type { PartialFile } from './files';
 import { parsePlaylist, PlaylistError } from './playlist';
-import type { ByteRange, MediaPlaylist, PlaylistResource, PlaylistSegment } from './playlist';
+import type { ByteRange, MediaPlaylist, PlaylistResource } from './playlist';
 import { StatusError } from './status';
 
 /** The most bytes a playlist the host reads may hold, as the body of a response to `ctx.http`. */
@@ -84,21 +84,18 @@ export async function fetchPlaylist({ request, headers }: HlsFetch, url: string)
 
 /**
  * The addresses `playlist` has the host request, once `done` of its segments are fetched: its initialisation segment,
- * if none is, then the key and the address of every segment left.
+ * while no segment is, then every segment left, each after its key, if it has one.
  */
 export function playlistAddresses(playlist: MediaPlaylist, done = 0): string[] {
-  return [
-    ...(playlist.map && done === 0 ? [playlist.map.url] : []),
-    ...playlist.segments
-      .slice(done)
-      .flatMap((segment) => (segment.key ? [segment.key.url, segment.url] : [segment.url])),
-  ];
+  const left = [...(playlist.map && done === 0 ? [playlist.map] : []), ...playlist.segments.slice(done)];
+
+  return left.flatMap((resource) => (resource.key ? [resource.key.url, resource.url] : [resource.url]));
 }
 
 /**
  * Fetches the initialisation segment of `playlist`, if it has one, then its segments, one at a time and in order, into
- * `file`, one after another: a segment encrypted with AES-128 decrypted with its key, which is requested once for all
- * the segments that share it, and a segment that starts with ID3v2 tags, as packed audio does, without them. A part
+ * `file`, one after another: each encrypted with AES-128 decrypted with its key, which is requested once for all that
+ * share it, and a segment that starts with ID3v2 tags, as packed audio does, without them. A part
  * of a resource is requested with `Range`, and only a `206` of exactly its bytes is taken. A resource that fails on
  * the way, or whose site answers with a `5xx` or a `429`, is tried twice more, after 1 and after 3 seconds, its bytes
  * cut from `file` first. After every piece written it calls `progress` with how many segments are done and the bytes
@@ -142,33 +139,34 @@ export async function fetchSegments(
 
   if (playlist.map) {
     const map = playlist.map;
+    const key = map.key && (await keyOf(fetch, map.key.url, keys));
 
-    await fetchWritten((write) => fetchResource(fetch, map, write));
+    await fetchWritten((write) => fetchMedia(fetch, map, key, write));
   }
 
   for (const segment of playlist.segments) {
     const key = segment.key && (await keyOf(fetch, segment.key.url, keys));
 
-    await fetchWritten((write) => fetchSegment(fetch, segment, key, write));
+    await fetchWritten((write) => fetchMedia(fetch, segment, key, write));
     done += 1;
     progress(done, written);
   }
 }
 
 /**
- * Requests `segment` and hands its bytes to `write`: decrypted with `key`, the key of its `key`, if it is encrypted,
- * and without the ID3v2 tags it starts with, if it does.
+ * Requests `resource`, a segment or an initialisation segment, and hands its bytes to `write`: decrypted with `key`,
+ * the key of its `key`, if it is encrypted, and without the ID3v2 tags it starts with, if it does.
  */
-async function fetchSegment(
+async function fetchMedia(
   fetch: HlsFetch,
-  segment: PlaylistSegment,
+  resource: PlaylistResource,
   key: Uint8Array | undefined,
   write: Writer
 ): Promise<void> {
-  const decipher = segment.key && key ? createDecipheriv('aes-128-cbc', key, segment.key.iv) : undefined;
+  const decipher = resource.key && key ? createDecipheriv('aes-128-cbc', key, resource.key.iv) : undefined;
   const tags = id3Cutter();
 
-  await fetchResource(fetch, segment, (bytes) => write(tags.push(decipher ? decipher.update(bytes) : bytes)));
+  await fetchResource(fetch, resource, (bytes) => write(tags.push(decipher ? decipher.update(bytes) : bytes)));
 
   if (decipher) {
     let last: Uint8Array;
@@ -176,7 +174,7 @@ async function fetchSegment(
     try {
       last = decipher.final();
     } catch {
-      throw new PlaylistError('invalid', `${segment.url} cannot be decrypted with its key`);
+      throw new PlaylistError('invalid', `${resource.url} cannot be decrypted with its key`);
     }
 
     await write(tags.push(last));

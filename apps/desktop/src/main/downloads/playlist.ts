@@ -13,14 +13,13 @@ export interface ByteRange {
   length: number;
 }
 
-/** A resource of a playlist to fetch: its address, resolved, and the part of it, if not all of it. */
+/**
+ * A resource of a playlist to fetch, a segment or an initialisation segment: its address, resolved, the part of it, if
+ * not all of it, and the AES-128 key it is encrypted with, if it is, with its IV.
+ */
 export interface PlaylistResource {
   url: string;
   range?: ByteRange;
-}
-
-/** A segment of a media playlist, and the AES-128 key it is encrypted with, if it is, with its IV. */
-export interface PlaylistSegment extends PlaylistResource {
   key?: { url: string; iv: Uint8Array };
 }
 
@@ -28,7 +27,7 @@ export interface PlaylistSegment extends PlaylistResource {
 export interface MediaPlaylist {
   /** The initialisation segment every segment follows, for fMP4. */
   map?: PlaylistResource;
-  segments: PlaylistSegment[];
+  segments: PlaylistResource[];
   /** How long it plays, in seconds: the durations of its segments added up. */
   duration: number;
 }
@@ -86,7 +85,7 @@ export function parsePlaylist(text: string, url: string): MediaPlaylist {
 /** What reading the media playlist at `url` has gathered so far. */
 interface Reading {
   url: string;
-  segments: PlaylistSegment[];
+  segments: PlaylistResource[];
   map?: PlaylistResource;
   /** The media sequence number of the first segment. */
   sequence: number;
@@ -118,7 +117,8 @@ function readSegments(lines: readonly string[], url: string): MediaPlaylist {
 
 /** Takes the segment at `address`, with what the tags before it told of it. */
 function readSegment(reading: Reading, address: string): void {
-  const { url, segments, next, key } = reading;
+  const { url, segments, next } = reading;
+  const key = nextKey(reading);
 
   if (next.duration === undefined) {
     throw new PlaylistError('invalid', `${url} has a segment with no #EXTINF before it`);
@@ -137,7 +137,7 @@ function readSegment(reading: Reading, address: string): void {
   segments.push({
     url: segmentUrl,
     ...(next.range && { range: next.range }),
-    ...(key && { key: { url: key.url, iv: key.iv ?? sequenceIv(reading.sequence + segments.length) } }),
+    ...(key && { key }),
   });
   reading.duration += next.duration;
   reading.next = {};
@@ -158,12 +158,25 @@ function readTag(reading: Reading, line: string): void {
   } else if (tag === '#EXT-X-KEY') {
     reading.key = keyOf(attributes(value), url);
   } else if (tag === '#EXT-X-MAP') {
-    readMap(reading, mapOf(attributes(value), url));
+    const key = nextKey(reading);
+
+    readMap(reading, { ...mapOf(attributes(value), url), ...(key && { key }) });
   } else if (tag === '#EXT-X-DEFINE') {
     throw new PlaylistError('invalid', `${url} defines variables (#EXT-X-DEFINE), which the host does not take`);
   } else if (tag === '#EXT-X-GAP') {
     throw new PlaylistError('invalid', `${url} has a gap (#EXT-X-GAP), which the host does not take`);
   }
+}
+
+/**
+ * The key the resource read next is encrypted with, a segment or an initialisation segment, if the last `EXT-X-KEY`
+ * before it names one: with the IV the tag gives, or the media sequence number of the next segment, as ffmpeg's HLS
+ * demuxer gives an initialisation segment with no IV.
+ */
+function nextKey(reading: Reading): PlaylistResource['key'] {
+  const { key, sequence, segments } = reading;
+
+  return key && { url: key.url, iv: key.iv ?? sequenceIv(sequence + segments.length) };
 }
 
 /** Takes `map`, the initialisation segment of an `EXT-X-MAP` tag, if it is the first, before any segment, or one like it. */
@@ -275,7 +288,7 @@ function mapOf(attributes: Map<string, string>, url: string): PlaylistResource {
  * The byte range `value` of an `EXT-X-BYTERANGE` or a `BYTERANGE` tells, `length[@offset]`. With no offset it follows
  * the range of `previous`, the segment before it, if there is one, and starts at 0 otherwise.
  */
-function byteRange(value: string, previous: PlaylistSegment | undefined, url: string): ByteRange {
+function byteRange(value: string, previous: PlaylistResource | undefined, url: string): ByteRange {
   const [lengthText, offsetText] = value.split('@');
   const length = wholeNumber(lengthText, 'byte range', url);
 

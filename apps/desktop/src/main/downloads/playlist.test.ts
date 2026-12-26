@@ -164,6 +164,62 @@ describe('parsePlaylist', () => {
     expect(segments.map((segment) => segment.key?.iv)).toEqual([sequenceIv(7), sequenceIv(8)]);
   });
 
+  it('gives an initialisation segment after a key that key, with the IV it gives', () => {
+    const { map, segments } = parsePlaylist(
+      playlist(
+        '#EXT-X-KEY:METHOD=AES-128,URI="key",IV=0x2a',
+        '#EXT-X-MAP:URI="init.mp4"',
+        '#EXTINF:6,',
+        '0.m4s',
+        '#EXT-X-ENDLIST'
+      ),
+      ADDRESS
+    );
+    const key = { url: 'https://cdn.archive.org/films/a/key', iv: Uint8Array.from([...Array(15).fill(0), 0x2a]) };
+
+    expect(map).toEqual({ url: 'https://cdn.archive.org/films/a/init.mp4', key });
+    expect(segments).toEqual([{ url: 'https://cdn.archive.org/films/a/0.m4s', key }]);
+  });
+
+  it('leaves an initialisation segment before the first key unencrypted', () => {
+    const { map, segments } = parsePlaylist(
+      playlist(
+        '#EXT-X-MAP:URI="init.mp4"',
+        '#EXT-X-KEY:METHOD=AES-128,URI="key",IV=0x2a',
+        '#EXTINF:6,',
+        '0.m4s',
+        '#EXT-X-ENDLIST'
+      ),
+      ADDRESS
+    );
+
+    expect(map).toEqual({ url: 'https://cdn.archive.org/films/a/init.mp4' });
+    expect(segments[0].key).toBeDefined();
+  });
+
+  it('gives an initialisation segment under a key with no IV the media sequence number of the first segment', () => {
+    const { map, segments } = parsePlaylist(
+      playlist(
+        '#EXT-X-MEDIA-SEQUENCE:5',
+        '#EXT-X-KEY:METHOD=AES-128,URI="key"',
+        '#EXT-X-MAP:URI="init.mp4",BYTERANGE="719@0"',
+        '#EXTINF:6,',
+        '0.m4s',
+        '#EXTINF:6,',
+        '1.m4s',
+        '#EXT-X-ENDLIST'
+      ),
+      ADDRESS
+    );
+
+    expect(map).toEqual({
+      url: 'https://cdn.archive.org/films/a/init.mp4',
+      range: { offset: 0, length: 719 },
+      key: { url: 'https://cdn.archive.org/films/a/key', iv: sequenceIv(5) },
+    });
+    expect(segments.map((segment) => segment.key?.iv)).toEqual([sequenceIv(5), sequenceIv(6)]);
+  });
+
   it('passes over the tags it does not need, discontinuities and comments included', () => {
     expect(
       parsePlaylist(
