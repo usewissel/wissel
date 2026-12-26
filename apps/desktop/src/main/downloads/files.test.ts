@@ -270,13 +270,16 @@ describe('createDownloadFolders', () => {
       await writeFile(join(root, '.partial', '7'), 'left by a download');
       await writeFile(join(root, '.partial', 'write-left'), 'left by a write');
 
-      await Promise.all([folders.clear(), folders.open(1)]);
+      const [, partial] = await Promise.all([folders.clear(), folders.open(1)]);
 
+      await partial.close();
       expect(await namesIn(join(root, '.partial'))).toEqual(['1']);
     });
 
     it('clears once in a run, so a partial file made since stays', async () => {
-      await folders.open(1);
+      const partial = await folders.open(1);
+
+      await partial.close();
       await folders.clear();
 
       expect(await namesIn(join(root, '.partial'))).toEqual(['1']);
@@ -297,7 +300,9 @@ describe('createDownloadFolders', () => {
 
       await rm(root);
 
-      await expect(folders.open(3)).resolves.toBeDefined();
+      const partial = await folders.open(3);
+
+      await partial.close();
       expect(await namesIn(join(root, '.partial'))).toEqual(['3']);
     });
 
