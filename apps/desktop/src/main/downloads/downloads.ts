@@ -25,6 +25,9 @@ import type { Ending, Failure, HistoryCursor, StoredItem, ThumbnailType } from '
 /** How many items download at once, in the whole app. */
 const RUNNING = 3;
 
+/** How many thumbnails of items are fetched at once, in the whole app. */
+const FETCHING_THUMBNAILS = 2;
+
 /** How often, at most, the progress of the items downloading is told, in milliseconds. */
 const PROGRESS_INTERVAL = 100;
 
@@ -161,6 +164,13 @@ interface Entry {
   transfer?: Running;
 }
 
+/** The thumbnail at `url` of the item `id` of the plugin `plugin`, waiting for its turn to be fetched. */
+interface WantedThumbnail {
+  id: number;
+  plugin: string;
+  url: string;
+}
+
 /** The download of an item while it runs, stopped by aborting its controller with how the item ends. */
 interface Running {
   controller: AbortController;
@@ -186,7 +196,8 @@ class StatusError extends Error {
  * download folder (`createDownloadFolders`). The progress of an item lives in memory alone; the database learns when
  * an item is queued and how it ended. An item stops once its plugin may no longer run, or once its plugin's sites no
  * longer take the address it downloads from; reading the plugin again or updating it does not stop it otherwise. Items
- * an earlier run of the app left not over are stopped as quit, and their partial files deleted, when it starts.
+ * an earlier run of the app left not over are stopped as quit, and their partial files deleted, when it starts. The
+ * thumbnails of the items are fetched two at a time, in the order the items were queued.
  */
 export function createDownloads({
   database,
@@ -200,6 +211,9 @@ export function createDownloads({
   const folders = createDownloadFolders({ root, mark });
   const entries: Entry[] = [];
   const listeners = new Set<(part: DownloadsPart) => void>();
+  const wantedThumbnails: WantedThumbnail[] = [];
+  const thumbnailFetches = new AbortController();
+  let fetchingThumbnails = 0;
   let progressTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
 
@@ -344,13 +358,37 @@ export function createDownloads({
   }
 
   /**
-   * Fetches the thumbnail at `url` of the item `id` in the session of its plugin `plugin`, and keeps it. An item whose
-   * thumbnail cannot be had or kept stays without one.
+   * Fetches the thumbnails waiting, in the order their items were queued, while fewer than two are being fetched. One
+   * whose plugin may no longer run when its turn comes is not fetched.
    */
-  async function keepThumbnail(id: number, plugin: string, url: string): Promise<void> {
-    const fetched = await image(plugin, url, new AbortController().signal);
+  function pumpThumbnails(): void {
+    while (!closed && fetchingThumbnails < FETCHING_THUMBNAILS) {
+      const wanted = wantedThumbnails.shift();
 
-    if (!fetched) {
+      if (!wanted) {
+        return;
+      }
+
+      if (plugins.runnable(wanted.plugin)) {
+        fetchingThumbnails += 1;
+        void keepThumbnail(wanted)
+          .catch(() => undefined)
+          .finally(() => {
+            fetchingThumbnails -= 1;
+            pumpThumbnails();
+          });
+      }
+    }
+  }
+
+  /**
+   * Fetches the thumbnail at `url` of the item `id` in the session of its plugin `plugin`, and keeps it. An item whose
+   * thumbnail cannot be had or kept stays without one, and so does one whose thumbnail comes once the queue is closed.
+   */
+  async function keepThumbnail({ id, plugin, url }: WantedThumbnail): Promise<void> {
+    const fetched = await image(plugin, url, thumbnailFetches.signal);
+
+    if (!fetched || closed) {
       return;
     }
 
@@ -416,7 +454,8 @@ export function createDownloads({
       notify('queue');
 
       if (request.thumbnail !== undefined) {
-        void keepThumbnail(id, plugin, request.thumbnail).catch(() => undefined);
+        wantedThumbnails.push({ id, plugin, url: request.thumbnail });
+        pumpThumbnails();
       }
 
       pump();
@@ -499,6 +538,7 @@ export function createDownloads({
     close() {
       closed = true;
       clearTimeout(progressTimer);
+      thumbnailFetches.abort();
       stopUnfinished(database, Date.now());
 
       for (const entry of entries) {

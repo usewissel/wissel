@@ -37,6 +37,7 @@ let calls: StreamCall[];
 let sites: Map<string, readonly string[]>;
 let pluginListeners: (() => void)[];
 let images: Map<string, DownloadImage>;
+let heldImages: Map<string, (image: DownloadImage | undefined) => void> | null;
 let imageRequests: { plugin: string; url: string }[];
 let marked: string[];
 let changes: DownloadsPart[];
@@ -65,6 +66,7 @@ beforeEach(async () => {
   ]);
   pluginListeners = [];
   images = new Map();
+  heldImages = null;
   imageRequests = [];
   marked = [];
   changes = [];
@@ -115,7 +117,7 @@ function streamInto(into: StreamCall[]): DownloadsOptions['stream'] {
 
 /** The queue, recording what it does in the records of the test that creates it. */
 function create(): Downloads {
-  const [markedHere, callsHere, imageRequestsHere] = [marked, calls, imageRequests];
+  const [markedHere, callsHere, imageRequestsHere, heldImagesHere] = [marked, calls, imageRequests, heldImages];
   const downloads = createDownloads({
     database,
     plugins,
@@ -130,7 +132,9 @@ function create(): Downloads {
     image(plugin, url) {
       imageRequestsHere.push({ plugin, url });
 
-      return Promise.resolve(images.get(url));
+      return heldImagesHere
+        ? new Promise((resolve) => heldImagesHere.set(url, resolve))
+        : Promise.resolve(images.get(url));
     },
   });
 
@@ -143,6 +147,18 @@ function create(): Downloads {
 /** The request of a file `name` from the plugin's site, saved under the same name, with `fields` over it. */
 function file(name: string, fields: Partial<DownloadRequest> = {}): DownloadRequest {
   return { streams: [{ url: `https://archive.org/${name}` }], path: name, ...fields };
+}
+
+/**
+ * Makes every image the queue created next asks for wait until the test answers it, through the answer kept under its
+ * address in the map given.
+ */
+function holdImages(): Map<string, (image: DownloadImage | undefined) => void> {
+  const held = new Map<string, (image: DownloadImage | undefined) => void>();
+
+  heldImages = held;
+
+  return held;
 }
 
 /** Changes the plugins as `change` does, and tells the listeners of the plugins. */
@@ -628,6 +644,71 @@ describe('createDownloads', () => {
       await vi.waitFor(() => expect(imageRequests).toHaveLength(1));
 
       expect(downloads.queue()).toEqual([expect.objectContaining({ thumbnail: false })]);
+      expect(await downloads.thumbnail(1)).toBeUndefined();
+    });
+
+    it('fetches two thumbnails at a time, in the order their items were queued', async () => {
+      const held = holdImages();
+      const downloads = create();
+
+      for (const name of ['a', 'b', 'c', 'd']) {
+        downloads.enqueue(PLUGIN, file(name, { thumbnail: `https://archive.org/${name}.png` }));
+      }
+
+      expect(imageRequests.map(({ url }) => url)).toEqual(['https://archive.org/a.png', 'https://archive.org/b.png']);
+
+      held.get('https://archive.org/b.png')?.(undefined);
+
+      await vi.waitFor(() => expect(imageRequests).toHaveLength(3));
+
+      expect(imageRequests[2].url).toBe('https://archive.org/c.png');
+
+      held.get('https://archive.org/a.png')?.(undefined);
+
+      await vi.waitFor(() => expect(imageRequests).toHaveLength(4));
+
+      expect(imageRequests[3].url).toBe('https://archive.org/d.png');
+    });
+
+    it('fetches no thumbnail of a plugin that may no longer run when its turn comes', async () => {
+      const held = holdImages();
+      const downloads = create();
+
+      for (const name of ['a', 'b', 'c']) {
+        downloads.enqueue(PLUGIN, file(name, { thumbnail: `https://archive.org/${name}.png` }));
+      }
+
+      downloads.enqueue(OTHER, {
+        streams: [{ url: 'https://gallery.example/d' }],
+        path: 'd',
+        thumbnail: 'https://gallery.example/d.png',
+      });
+      changePlugins(() => sites.delete(PLUGIN));
+      held.get('https://archive.org/a.png')?.(undefined);
+      held.get('https://archive.org/b.png')?.(undefined);
+
+      await vi.waitFor(() =>
+        expect(imageRequests.map(({ url }) => url)).toEqual([
+          'https://archive.org/a.png',
+          'https://archive.org/b.png',
+          'https://gallery.example/d.png',
+        ])
+      );
+    });
+
+    it('fetches no thumbnail once the queue is closed, and keeps none that comes after', async () => {
+      const held = holdImages();
+      const downloads = create();
+
+      for (const name of ['a', 'b', 'c']) {
+        downloads.enqueue(PLUGIN, file(name, { thumbnail: `https://archive.org/${name}.png` }));
+      }
+
+      downloads.close();
+      held.get('https://archive.org/a.png')?.({ bytes: encoder.encode('a PNG'), type: 'image/png' });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(imageRequests).toHaveLength(2);
       expect(await downloads.thumbnail(1)).toBeUndefined();
     });
   });
