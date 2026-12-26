@@ -275,6 +275,17 @@ describe('createDownloads', () => {
       await callFor('https://archive.org/d');
     });
 
+    it('refuses several streams as not available yet', () => {
+      const streams = [{ url: 'https://archive.org/video' }, { url: 'https://archive.org/audio' }];
+
+      expect(refusal(() => create().enqueue(PLUGIN, file('x.mp4', { streams })))).toMatchObject({
+        name: 'HostError',
+        code: 'internal',
+        message:
+          'ctx.downloads.enqueue was refused: putting several streams together is not available in this version of Wissel yet',
+      });
+    });
+
     it('refuses an HLS stream as not available yet', () => {
       expect(
         refusal(() =>

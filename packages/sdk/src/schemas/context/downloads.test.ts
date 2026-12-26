@@ -34,11 +34,51 @@ describe('downloadRequestSchema', () => {
     }
   );
 
-  it('refuses no stream, and several streams, which only a post-processing step could merge', () => {
+  it('takes one to four streams', () => {
     const stream = request.streams[0];
 
-    expect(downloadRequestSchema.safeParse({ ...request, streams: [] }).success).toBe(false);
-    expect(downloadRequestSchema.safeParse({ ...request, streams: [stream, stream] }).success).toBe(false);
+    expect(downloadRequestSchema.safeParse({ ...request, streams: Array(4).fill(stream) }).success).toBe(true);
+    expect(downloadRequestSchema.safeParse({ ...request, streams: [] }).error?.issues).toMatchObject([
+      { path: ['streams'] },
+    ]);
+    expect(downloadRequestSchema.safeParse({ ...request, streams: Array(5).fill(stream) }).error?.issues).toMatchObject(
+      [{ path: ['streams'] }]
+    );
+  });
+
+  it('saves one plain file under a path of any extension, or of none', () => {
+    for (const path of ['Track.mp3', 'Page.html', 'Notes']) {
+      expect(downloadRequestSchema.safeParse({ ...request, path }).success).toBe(true);
+    }
+  });
+
+  it.each(['A film.mp4', 'A track.m4a', 'A film.mov', 'A film.mkv', 'A film.webm', 'A film.ts', 'Films/A film.MKV'])(
+    'puts several streams together under the path %j, which names a container',
+    (path) => {
+      const streams = [{ url: 'https://a.org/video.mp4' }, { url: 'https://a.org/audio.m4a' }];
+
+      expect(downloadRequestSchema.safeParse({ ...request, streams, path }).success).toBe(true);
+    }
+  );
+
+  it.each(['A film.avi', 'A film', 'Films.mp4/A film', 'A film.mp4.part'])(
+    'refuses several streams under the path %j, which names no container they are put together in',
+    (path) => {
+      const streams = [{ url: 'https://a.org/video.mp4' }, { url: 'https://a.org/audio.m4a' }];
+
+      expect(downloadRequestSchema.safeParse({ ...request, streams, path }).error?.issues).toMatchObject([
+        { path: ['path'], message: expect.stringMatching(/^Several streams, or an HLS stream, are put together/) },
+      ]);
+    }
+  );
+
+  it('puts an HLS stream together under a path that names a container, and refuses it under another', () => {
+    const streams = [{ url: 'https://a.org/x/index.m3u8', kind: 'hls' }];
+
+    expect(downloadRequestSchema.safeParse({ ...request, streams, path: 'A film.ts' }).success).toBe(true);
+    expect(downloadRequestSchema.safeParse({ ...request, streams, path: 'A film.m3u8' }).error?.issues).toMatchObject([
+      { path: ['path'] },
+    ]);
   });
 
   it('refuses a post-processing step', () => {

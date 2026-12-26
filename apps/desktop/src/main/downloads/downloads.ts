@@ -91,8 +91,9 @@ export type DownloadsPart = 'queue' | 'transfers' | 'history';
 export interface Downloads {
   /**
    * Queues `request`, a download request of the plugin `plugin` that parsed (`ctx.downloads.enqueue`), without waiting
-   * for the download. Throws a `HostError`: `internal` for an HLS stream, not available yet; `forbidden` for a stream
-   * outside the plugin's sites; `too-large` while the queue holds the most items of the plugin it holds.
+   * for the download. Throws a `HostError`: `internal` for several streams or an HLS stream, not available yet;
+   * `forbidden` for a stream outside the plugin's sites; `too-large` while the queue holds the most items of the plugin
+   * it holds.
    */
   enqueue(plugin: string, request: DownloadRequest): void;
   /** Those of `keys` that name an item of the plugin `plugin` that finished, in their order. */
@@ -409,6 +410,14 @@ export function createDownloads({
   return {
     enqueue(plugin, request) {
       const [first] = request.streams;
+
+      if (request.streams.length > 1) {
+        throw createHostError({
+          code: 'internal',
+          message:
+            'ctx.downloads.enqueue was refused: putting several streams together is not available in this version of Wissel yet',
+        });
+      }
 
       if (first.kind === 'hls') {
         throw createHostError({
