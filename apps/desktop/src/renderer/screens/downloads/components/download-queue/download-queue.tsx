@@ -55,7 +55,7 @@ interface QueuedRowProps {
 }
 
 function QueuedRow({ item, plugin, transfer }: QueuedRowProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [error, setError] = useState<string | null>(null);
   const title = itemTitle(item);
 
@@ -85,24 +85,7 @@ function QueuedRow({ item, plugin, transfer }: QueuedRowProps) {
         </Button>
       }>
       {item.downloading ? (
-        <>
-          <progress
-            className={classes.progress}
-            max={transfer?.total ?? undefined}
-            value={transfer?.total === null ? undefined : transfer?.received}
-            aria-label={t('downloads.queue.downloading', { title })}
-          />
-          {transfer !== undefined && (
-            <Text size="xs" color="secondary">
-              {transfer.total === null
-                ? formatSize(transfer.received, i18n.language)
-                : t('downloads.queue.progress', {
-                    received: formatSize(transfer.received, i18n.language),
-                    total: formatSize(transfer.total, i18n.language),
-                  })}
-            </Text>
-          )}
-        </>
+        <TransferProgress title={title} transfer={transfer} />
       ) : (
         <Text size="s" color="secondary">
           {t('downloads.queue.waiting')}
@@ -115,4 +98,77 @@ function QueuedRow({ item, plugin, transfer }: QueuedRowProps) {
       )}
     </DownloadRow>
   );
+}
+
+interface TransferProgressProps {
+  /** What the item is called. */
+  title: string;
+  /** How far the item has got, once the main process has told it. */
+  transfer?: Transfer;
+}
+
+/**
+ * How far a download has got, as a bar and in words: the bytes its stream received, of those its response told, and
+ * which of its streams it is, if it has several; then the share of the result written while its streams are put
+ * together, if it is known.
+ */
+function TransferProgress({ title, transfer }: TransferProgressProps) {
+  const { t, i18n } = useTranslation();
+
+  if (transfer?.assembly) {
+    const { fraction } = transfer.assembly;
+
+    return (
+      <>
+        <progress
+          className={classes.progress}
+          max={1}
+          value={fraction ?? undefined}
+          aria-label={t('downloads.queue.assemblingLabel', { title })}
+        />
+        <Text size="xs" color="secondary">
+          {fraction === null
+            ? t('downloads.queue.assembling')
+            : t('downloads.queue.assemblingShare', { share: formatShare(fraction, i18n.language) })}
+        </Text>
+      </>
+    );
+  }
+
+  const bytes =
+    transfer === undefined
+      ? undefined
+      : transfer.total === null
+        ? formatSize(transfer.received, i18n.language)
+        : t('downloads.queue.progress', {
+            received: formatSize(transfer.received, i18n.language),
+            total: formatSize(transfer.total, i18n.language),
+          });
+
+  return (
+    <>
+      <progress
+        className={classes.progress}
+        max={transfer?.total ?? undefined}
+        value={transfer?.total === null ? undefined : transfer?.received}
+        aria-label={t('downloads.queue.downloading', { title })}
+      />
+      {bytes !== undefined && (
+        <Text size="xs" color="secondary">
+          {transfer?.streams
+            ? t('downloads.queue.stream', {
+                number: transfer.streams.done + 1,
+                count: transfer.streams.count,
+                progress: bytes,
+              })
+            : bytes}
+        </Text>
+      )}
+    </>
+  );
+}
+
+/** `fraction`, from 0 to 1, as a whole percentage: 40 %. */
+function formatShare(fraction: number, language: string): string {
+  return new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 0 }).format(fraction);
 }

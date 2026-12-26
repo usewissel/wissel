@@ -14,7 +14,9 @@
     "start:preview": "electron-vite preview",
     "prebuild": "npm run build -w @wissel/sdk",
     "build": "electron-vite build",
+    "prebuild:unpack": "npm run build:ffmpeg",
     "build:unpack": "npm run build && electron-builder --dir",
+    "build:ffmpeg": "sh scripts/build-ffmpeg.sh",
     "typecheck": "tsc -b --noEmit",
     "postinstall": "install-electron"
   },

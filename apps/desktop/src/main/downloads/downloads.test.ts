@@ -8,6 +8,8 @@ import { MAX_QUEUED_DOWNLOADS } from '@wissel/sdk/schemas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PluginFiles, Plugins } from '../plugins';
+import { FfmpegError } from '../postprocess';
+import type { Assembly } from '../postprocess';
 import { openDatabase } from '../storage';
 
 import { createDownloads } from './downloads';
@@ -31,6 +33,17 @@ interface StreamCall {
   fail(error: Error): void;
 }
 
+/** The putting together of an item's streams by ffmpeg, played by the test. */
+interface AssemblyCall {
+  assembly: Assembly;
+  signal: AbortSignal;
+  progress(fraction: number): void;
+  /** Writes `content` as the result, and resolves. */
+  finish(content: string): Promise<void>;
+  /** Fails with `error`, as ffmpeg fails. */
+  fail(error: Error): void;
+}
+
 let base: string;
 let database: DatabaseSync;
 let calls: StreamCall[];
@@ -41,6 +54,8 @@ let heldImages: Map<string, (image: DownloadImage | undefined) => void> | null;
 let imageRequests: { plugin: string; url: string }[];
 let marked: string[];
 let changes: DownloadsPart[];
+let assemblies: AssemblyCall[];
+let ffmpegMissing: boolean;
 let created: Downloads | undefined;
 
 const plugins: Pick<Plugins, 'runnable' | 'onChange'> = {
@@ -70,6 +85,8 @@ beforeEach(async () => {
   imageRequests = [];
   marked = [];
   changes = [];
+  assemblies = [];
+  ffmpegMissing = false;
 });
 
 afterEach(async () => {
@@ -118,6 +135,7 @@ function streamInto(into: StreamCall[]): DownloadsOptions['stream'] {
 /** The queue, recording what it does in the records of the test that creates it. */
 function create(): Downloads {
   const [markedHere, callsHere, imageRequestsHere, heldImagesHere] = [marked, calls, imageRequests, heldImages];
+  const [assembliesHere, ffmpegMissingHere] = [assemblies, ffmpegMissing];
   const downloads = createDownloads({
     database,
     plugins,
@@ -135,6 +153,26 @@ function create(): Downloads {
       return heldImagesHere
         ? new Promise((resolve) => heldImagesHere.set(url, resolve))
         : Promise.resolve(images.get(url));
+    },
+    postprocess: {
+      ready: () =>
+        ffmpegMissingHere
+          ? Promise.reject(new FfmpegError('missing', 'ffmpeg is not at /app/ffmpeg'))
+          : Promise.resolve(),
+      assemble: (assembly, signal, progress) =>
+        new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          assembliesHere.push({
+            assembly,
+            signal,
+            progress,
+            async finish(content) {
+              await writeFile(assembly.output, content);
+              resolve();
+            },
+            fail: reject,
+          });
+        }),
     },
   });
 
@@ -197,6 +235,30 @@ function callFor(url: string): Promise<StreamCall> {
 
     return call;
   });
+}
+
+/** The putting together of the streams of the first item that has them put together, once ffmpeg is asked for it. */
+function assemblyOnce(): Promise<AssemblyCall> {
+  return vi.waitFor(() => {
+    const [assembly] = assemblies;
+
+    if (!assembly) {
+      throw new Error('Nothing is put together yet');
+    }
+
+    return assembly;
+  });
+}
+
+/** A request of a video stream and an audio stream from the plugin's site, put together at `path`. */
+function videoAndAudio(path = 'Films/film.mkv'): DownloadRequest {
+  return {
+    streams: [
+      { url: 'https://archive.org/video', headers: { Referer: 'https://archive.org/' } },
+      { url: 'https://archive.org/audio' },
+    ],
+    path,
+  };
 }
 
 /** Waits until the queue is empty and gives the endings of the history, the last to end first. */
@@ -294,6 +356,16 @@ describe('createDownloads', () => {
         name: 'HostError',
         code: 'forbidden',
         message: 'ctx.downloads.enqueue was refused: https://example.com/x is not on a site the plugin declares',
+      });
+    });
+
+    it("refuses an item any of whose streams is outside the plugin's sites as forbidden", () => {
+      const streams = [{ url: 'https://archive.org/video' }, { url: 'https://example.com/audio' }];
+
+      expect(refusal(() => create().enqueue(PLUGIN, file('x.mkv', { streams })))).toMatchObject({
+        name: 'HostError',
+        code: 'forbidden',
+        message: 'ctx.downloads.enqueue was refused: https://example.com/audio is not on a site the plugin declares',
       });
     });
 
@@ -508,6 +580,19 @@ describe('createDownloads', () => {
       expect(await historyOnceDone(downloads)).toEqual([{ path: 'a', ending: { kind: 'stopped', reason: 'plugin' } }]);
     });
 
+    it("stops a download once its plugin's sites no longer take its address, before its response comes", async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('a'));
+
+      const call = await callFor('https://archive.org/a');
+
+      changePlugins(() => sites.set(PLUGIN, ['gallery.example']));
+
+      expect(call.signal.aborted).toBe(true);
+      expect(await historyOnceDone(downloads)).toEqual([{ path: 'a', ending: { kind: 'stopped', reason: 'plugin' } }]);
+    });
+
     it('retries an item from the start, at the end of the queue, once its plugin may run again', async () => {
       const downloads = create();
 
@@ -595,6 +680,241 @@ describe('createDownloads', () => {
       create();
 
       await expect(stat(join(base, 'Wissel'))).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+  });
+
+  describe('streams put together', () => {
+    it('downloads the streams one after another, each to a file, puts them together and saves the result, marked', async () => {
+      const downloads = create();
+      const folder = join(base, 'Wissel', '.partial', '1');
+
+      downloads.enqueue(PLUGIN, videoAndAudio());
+
+      const video = await callFor('https://archive.org/video');
+
+      expect(video.stream).toEqual({ url: 'https://archive.org/video', headers: { Referer: 'https://archive.org/' } });
+      expect(calls).toHaveLength(1);
+
+      await video.respond({ pieces: ['vid'] });
+      await (await callFor('https://archive.org/audio')).respond({ pieces: ['aud'] });
+
+      const assembly = await assemblyOnce();
+
+      expect(assembly.assembly).toEqual({
+        inputs: [join(folder, '0'), join(folder, '1')],
+        output: join(folder, 'result'),
+        container: '.mkv',
+      });
+      expect(await readFile(join(folder, '0'), 'utf8')).toBe('vid');
+      expect(await readFile(join(folder, '1'), 'utf8')).toBe('aud');
+      expect(marked).toEqual([]);
+
+      await assembly.finish('a film');
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: 'Films/film.mkv', ending: { kind: 'finished', savedPath: 'Films/film.mkv', size: 6 } },
+      ]);
+      expect(marked).toEqual([join(folder, 'result')]);
+      expect(await readFile(join(base, 'Wissel', PLUGIN, 'Films', 'film.mkv'), 'utf8')).toBe('a film');
+      expect(await partialNames()).toEqual([]);
+    });
+
+    it('puts them together in the container the extension of the path names, in any case', async () => {
+      create().enqueue(PLUGIN, videoAndAudio('film.MP4'));
+
+      await (await callFor('https://archive.org/video')).respond();
+      await (await callFor('https://archive.org/audio')).respond();
+
+      expect((await assemblyOnce()).assembly.container).toBe('.mp4');
+    });
+
+    it('tells how many streams are downloaded, then the share of the result written', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, videoAndAudio());
+
+      const video = await callFor('https://archive.org/video');
+
+      expect(downloads.transfers()).toEqual([{ id: 1, received: 0, total: null, streams: { done: 0, count: 2 } }]);
+
+      await video.respond({ size: 3, pieces: ['vid'] });
+
+      const audio = await callFor('https://archive.org/audio');
+
+      expect(downloads.transfers()).toEqual([{ id: 1, received: 0, total: null, streams: { done: 1, count: 2 } }]);
+
+      await audio.respond({ size: 2, pieces: ['au'] });
+
+      const assembly = await assemblyOnce();
+
+      expect(downloads.transfers()).toEqual([
+        { id: 1, received: 2, total: 2, streams: { done: 2, count: 2 }, assembly: { fraction: null } },
+      ]);
+
+      assembly.progress(0.4);
+
+      expect(downloads.transfers()).toEqual([
+        { id: 1, received: 2, total: 2, streams: { done: 2, count: 2 }, assembly: { fraction: 0.4 } },
+      ]);
+
+      changes = [];
+      await vi.waitFor(() => expect(changes).toEqual(['transfers']));
+    });
+
+    it('fails an item as ffmpeg is not there before it requests any of its streams', async () => {
+      ffmpegMissing = true;
+
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, videoAndAudio());
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'Films/film.mkv',
+          ending: {
+            kind: 'failed',
+            failure: { kind: 'ffmpeg', reason: 'missing', message: 'ffmpeg is not at /app/ffmpeg' },
+          },
+        },
+      ]);
+      expect(calls).toEqual([]);
+    });
+
+    it('fails an item ffmpeg fails to put together, and discards its partial folder', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, videoAndAudio());
+      await (await callFor('https://archive.org/video')).respond({ pieces: ['vid'] });
+      await (await callFor('https://archive.org/audio')).respond({ pieces: ['aud'] });
+      (await assemblyOnce()).fail(new FfmpegError('failed', 'ffmpeg exited with the code 1: Invalid data'));
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'Films/film.mkv',
+          ending: {
+            kind: 'failed',
+            failure: { kind: 'ffmpeg', reason: 'failed', message: 'ffmpeg exited with the code 1: Invalid data' },
+          },
+        },
+      ]);
+      expect(await partialNames()).toEqual([]);
+      expect(await readdir(join(base, 'Wissel'))).toEqual(['.partial']);
+    });
+
+    it('fails an item whose stream fails, puts nothing together, and discards its partial folder', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, videoAndAudio());
+      await (await callFor('https://archive.org/video')).respond({ pieces: ['vid'] });
+      (await callFor('https://archive.org/audio')).fail(
+        createHostError({ code: 'network', message: 'A download: https://archive.org/audio broke off' })
+      );
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'Films/film.mkv',
+          ending: {
+            kind: 'failed',
+            failure: { kind: 'network', message: 'A download: https://archive.org/audio broke off' },
+          },
+        },
+      ]);
+      expect(assemblies).toEqual([]);
+      expect(await partialNames()).toEqual([]);
+    });
+
+    it('cancels an item while its streams are put together, stopping ffmpeg, and discards its partial folder', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, videoAndAudio());
+      await (await callFor('https://archive.org/video')).respond();
+      await (await callFor('https://archive.org/audio')).respond();
+
+      const assembly = await assemblyOnce();
+
+      downloads.cancel(1);
+
+      expect(assembly.signal.aborted).toBe(true);
+      expect(await historyOnceDone(downloads)).toEqual([{ path: 'Films/film.mkv', ending: { kind: 'cancelled' } }]);
+      await vi.waitFor(async () => expect(await partialNames()).toEqual([]));
+    });
+
+    it('stops an item while its streams are put together as the app quits, stopping ffmpeg', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, videoAndAudio());
+      await (await callFor('https://archive.org/video')).respond();
+      await (await callFor('https://archive.org/audio')).respond();
+
+      const assembly = await assemblyOnce();
+
+      downloads.close();
+
+      expect(assembly.signal.aborted).toBe(true);
+      expect(downloads.history(null, 10).items.map(({ ending }) => ending)).toEqual([
+        { kind: 'stopped', reason: 'quit' },
+      ]);
+    });
+
+    it("stops an item once its plugin's sites no longer take a stream it is still to download", async () => {
+      sites.set(PLUGIN, ['archive.org', 'cdn.archive.org']);
+
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, {
+        streams: [{ url: 'https://archive.org/video' }, { url: 'https://cdn.archive.org/audio' }],
+        path: 'film.mkv',
+      });
+
+      const video = await callFor('https://archive.org/video');
+
+      await video.respond({ pieces: ['half'], end: false });
+      changePlugins(() => sites.set(PLUGIN, ['archive.org']));
+
+      expect(video.signal.aborted).toBe(true);
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: 'film.mkv', ending: { kind: 'stopped', reason: 'plugin' } },
+      ]);
+    });
+
+    it("puts the streams together once its plugin's sites no longer take those it downloaded", async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, videoAndAudio());
+      await (await callFor('https://archive.org/video')).respond();
+      await (await callFor('https://archive.org/audio')).respond();
+
+      const assembly = await assemblyOnce();
+
+      changePlugins(() => sites.set(PLUGIN, ['gallery.example']));
+
+      expect(assembly.signal.aborted).toBe(false);
+
+      await assembly.finish('a film');
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: 'Films/film.mkv', ending: { kind: 'finished', savedPath: 'Films/film.mkv', size: 6 } },
+      ]);
+    });
+
+    it('retries an item from the start, downloading every stream again', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, videoAndAudio());
+      await (await callFor('https://archive.org/video')).respond();
+      (await callFor('https://archive.org/audio')).fail(createHostError({ code: 'network', message: 'broke off' }));
+      await historyOnceDone(downloads);
+      calls.length = 0;
+
+      expect(downloads.retry(1)).toBe('queued');
+
+      await (await callFor('https://archive.org/video')).respond({ pieces: ['vid'] });
+      await (await callFor('https://archive.org/audio')).respond({ pieces: ['aud'] });
+      await (await assemblyOnce()).finish('a film');
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: 'Films/film.mkv', ending: { kind: 'finished', savedPath: 'Films/film.mkv', size: 6 } },
+      ]);
     });
   });
 

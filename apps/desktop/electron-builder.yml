@@ -1,6 +1,13 @@
 appId: io.github.usewissel.wissel
 files:
   - out/**/*
+extraResources:
+  - from: vendor/ffmpeg/${platform}-${arch}
+    to: ffmpeg
+    filter:
+      - ffmpeg
+      - COPYING.LGPLv2.1
+      - BUILD.txt
 mac:
   extendInfo:
     NSDownloadsFolderUsageDescription: Wissel saves the files its plugins download in a Wissel folder in your Downloads.

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open as openFile, rename, rm, writeFile } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** The folder of the root that holds the files not saved yet, hidden by its dot, which no plugin's id starts with. */
@@ -30,6 +31,13 @@ export interface DownloadFolders {
   /** Makes the partial file of the download item `id`, marked as a file from the internet before a byte is in it. */
   open(id: number): Promise<PartialFile>;
   /**
+   * Makes the partial folder of the download item `id`, in place of its partial file, for an item whose streams are
+   * downloaded each to a file of their own and put together, and resolves with its path.
+   */
+  openFolder(id: number): Promise<string>;
+  /** Makes the file `file` in a partial folder, for a stream. It is not marked: it never leaves the partial folder. */
+  create(file: string): Promise<PartialFile>;
+  /**
    * Saves the partial file of the item `id`, closed, at `path` in `folder`, the download folder of its plugin, or, if
    * that name is taken, at a free one beside it, `name (2).ext` and on, as the file system tells: a name is taken by
    * whatever it holds, a file or a folder, in another case or another Unicode normalization included where the file
@@ -37,7 +45,12 @@ export interface DownloadFolders {
    * relative to `folder`.
    */
   save(id: number, folder: string, path: string): Promise<string>;
-  /** Deletes the partial file of the item `id`, made with `open` and closed, if it is still there. */
+  /**
+   * Saves `file`, closed, the result put together in the partial folder of the item `id`, marked as a file from the
+   * internet first, as `save` saves a partial file, and deletes the partial folder.
+   */
+  saveResult(id: number, file: string, folder: string, path: string): Promise<string>;
+  /** Deletes the partial file or folder of the item `id`, its files closed, if it is still there. */
   discard(id: number): Promise<void>;
   /**
    * Writes `content` as a text file at `path` in the download folder of the plugin `plugin`, marked as a file from the
@@ -100,6 +113,33 @@ export function createDownloadFolders({ root, mark }: DownloadFoldersOptions): D
     return join(partials, String(id));
   }
 
+  /**
+   * Puts `file`, closed, of the item `id` at `path` in `folder`, or at a free name beside it, as `save` tells, then
+   * deletes the partial file or folder of the item, and resolves with the path the file was saved at.
+   */
+  async function place(file: string, id: number, folder: string, path: string): Promise<string> {
+    const { folders, name } = split(path);
+    const into = await makeFolders(folder, folders, path);
+
+    for (let number = 1; ; number++) {
+      const saved = number === 1 ? name : numbered(name, number);
+
+      try {
+        await link(file, join(into, saved));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+          continue;
+        }
+
+        throw error;
+      }
+
+      await rm(partialOf(id), { recursive: true, force: true });
+
+      return [...folders, saved].join('/');
+    }
+  }
+
   return {
     folderOf: (plugin) => join(root, plugin),
     clear,
@@ -117,31 +157,25 @@ export function createDownloadFolders({ root, mark }: DownloadFoldersOptions): D
         throw error;
       }
 
-      return { append: (bytes) => handle.appendFile(bytes), close: () => handle.close() };
+      return partialFile(handle);
     },
-    async save(id, folder, path) {
-      const { folders, name } = split(path);
-      const into = await makeFolders(folder, folders, path);
+    async openFolder(id) {
+      await makePartials();
 
-      for (let number = 1; ; number++) {
-        const saved = number === 1 ? name : numbered(name, number);
+      const folder = partialOf(id);
 
-        try {
-          await link(partialOf(id), join(into, saved));
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-            continue;
-          }
+      await mkdir(folder);
 
-          throw error;
-        }
-
-        await rm(partialOf(id), { force: true });
-
-        return [...folders, saved].join('/');
-      }
+      return folder;
     },
-    discard: (id) => rm(partialOf(id), { force: true }),
+    create: async (file) => partialFile(await openFile(file, 'wx')),
+    save: (id, folder, path) => place(partialOf(id), id, folder, path),
+    async saveResult(id, file, folder, path) {
+      await mark(file);
+
+      return place(file, id, folder, path);
+    },
+    discard: (id) => rm(partialOf(id), { recursive: true, force: true }),
     async write(plugin, path, content, signal) {
       await makePartials();
 
@@ -160,6 +194,11 @@ export function createDownloadFolders({ root, mark }: DownloadFoldersOptions): D
       }
     },
   };
+}
+
+/** A partial file written through `handle`. */
+function partialFile(handle: FileHandle): PartialFile {
+  return { append: (bytes) => handle.appendFile(bytes), close: () => handle.close() };
 }
 
 /** The folders of `path`, a relative path of segments joined by `/`, and the name at its end. */

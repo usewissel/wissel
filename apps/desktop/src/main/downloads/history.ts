@@ -7,12 +7,14 @@ export type ThumbnailType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/we
 /**
  * Why a download item failed, and what happened, as the host tells it: its request was refused as outside the plugin's
  * sites (`forbidden`) or failed on the way (`network`); the site answered with a status the download does not take
- * (`status`); or the file could not be written or saved (`file`), with the system's code for why, if it gave one.
+ * (`status`); the file could not be written or saved (`file`), with the system's code for why, if it gave one; or its
+ * streams could not be put together (`ffmpeg`), as ffmpeg was not there to run or failed.
  */
 export type Failure =
   | { kind: 'forbidden' | 'network'; message: string }
   | { kind: 'status'; status: number; message: string }
-  | { kind: 'file'; message: string; code?: string };
+  | { kind: 'file'; message: string; code?: string }
+  | { kind: 'ffmpeg'; reason: 'missing' | 'failed'; message: string };
 
 /** Why a download item stopped: its plugin could no longer run, or the app quit while it was not over. */
 export type StopReason = 'plugin' | 'quit';

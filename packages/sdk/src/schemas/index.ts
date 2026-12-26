@@ -8,6 +8,7 @@ export type {
   ContextCallResult,
 } from './context/calls.js';
 export {
+  containerExtension,
   downloadRequestSchema,
   itemKeySchema,
   itemKeysSchema,

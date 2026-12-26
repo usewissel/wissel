@@ -1,11 +1,13 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { createHostError, isHostError } from '@wissel/sdk';
-import type { DownloadRequest, Stream } from '@wissel/sdk';
-import { MAX_QUEUED_DOWNLOADS, sitesAllow } from '@wissel/sdk/schemas';
+import type { ContainerExtension, DownloadRequest, Stream } from '@wissel/sdk';
+import { containerExtension, MAX_QUEUED_DOWNLOADS, sitesAllow } from '@wissel/sdk/schemas';
 
 import type { Plugins } from '../plugins';
+import { FfmpegError } from '../postprocess';
+import type { Postprocess } from '../postprocess';
 
 import { createDownloadFolders } from './files';
 import type { PartialFile } from './files';
@@ -59,11 +61,17 @@ export interface QueuedItem {
   downloading: boolean;
 }
 
-/** How far an item that is downloading has got: the bytes it received, of those its response told, if it told. */
+/**
+ * How far an item that is downloading has got: the bytes its stream received, of those its response told, if it told;
+ * for an item of several streams, how many of them are downloaded, of how many; and once its streams are put
+ * together, the share of the result written, if it is known.
+ */
 export interface Transfer {
   id: number;
   received: number;
   total: number | null;
+  streams?: { done: number; count: number };
+  assembly?: { fraction: number | null };
 }
 
 /** An item of the history, over, as the interface shows it. */
@@ -149,6 +157,8 @@ export interface DownloadsOptions {
   ): Promise<number>;
   /** Fetches the image at `url` in the session of the plugin `plugin`, if it is one the host shows. */
   image(plugin: string, url: string, signal: AbortSignal): Promise<DownloadImage | undefined>;
+  /** Puts the streams of an item together with ffmpeg. */
+  postprocess: Pick<Postprocess, 'ready' | 'assemble'>;
 }
 
 /** An item of the queue as the module keeps it. */
@@ -156,7 +166,7 @@ interface Entry {
   id: number;
   plugin: string;
   title?: string;
-  stream: Stream;
+  streams: Stream[];
   path: string;
   folder: string;
   thumbnail: boolean;
@@ -174,10 +184,12 @@ interface WantedThumbnail {
 /** The download of an item while it runs, stopped by aborting its controller with how the item ends. */
 interface Running {
   controller: AbortController;
-  /** The address its request reached, once its response came. */
+  /** The address the request of its stream reached, once its response came. */
   url?: string;
   received: number;
   total: number | null;
+  streams?: { done: number; count: number };
+  assembly?: { fraction: number | null };
 }
 
 /** The refusal of a response whose status the download does not take. */
@@ -193,11 +205,13 @@ class StatusError extends Error {
 /**
  * Keeps the host's download queue in `database`, one for every plugin, and downloads its items, three at a time in the
  * order they were queued, each as a stream of its plugin's session written to a partial file and saved in the plugin's
- * download folder (`createDownloadFolders`). The progress of an item lives in memory alone; the database learns when
- * an item is queued and how it ended. An item stops once its plugin may no longer run, or once its plugin's sites no
- * longer take the address it downloads from; reading the plugin again or updating it does not stop it otherwise. Items
- * an earlier run of the app left not over are stopped as quit, and their partial files deleted, when it starts. The
- * thumbnails of the items are fetched two at a time, in the order the items were queued.
+ * download folder (`createDownloadFolders`). The streams of an item of several are downloaded one after another, each
+ * to a file of its own in the item's partial folder, and put together with ffmpeg in the container its path names;
+ * ffmpeg is looked for before the first of them. The progress of an item lives in memory alone; the database learns
+ * when an item is queued and how it ended. An item stops once its plugin may no longer run, or once its plugin's sites
+ * no longer take an address it is still to download from; reading the plugin again or updating it does not stop it
+ * otherwise. Items an earlier run of the app left not over are stopped as quit, and their partial files deleted, when
+ * it starts. The thumbnails of the items are fetched two at a time, in the order the items were queued.
  */
 export function createDownloads({
   database,
@@ -207,6 +221,7 @@ export function createDownloads({
   thumbnails,
   stream,
   image,
+  postprocess,
 }: DownloadsOptions): Downloads {
   const folders = createDownloadFolders({ root, mark });
   const entries: Entry[] = [];
@@ -231,9 +246,9 @@ export function createDownloads({
 
     for (const entry of [...entries]) {
       const sites = plugins.runnable(entry.plugin)?.sites;
-      const url = entry.transfer?.url;
+      const ahead = entry.transfer ? addressesAhead(entry, entry.transfer) : [];
 
-      if (sites === undefined || (url !== undefined && !sitesAllow(sites, new URL(url).hostname))) {
+      if (sites === undefined || ahead.some((url) => !sitesAllow(sites, new URL(url).hostname))) {
         stop(entry, { kind: 'stopped', reason: 'plugin' });
       }
     }
@@ -309,11 +324,16 @@ export function createDownloads({
       });
   }
 
+  /** Downloads the streams of `entry` and saves what they make, and resolves with how the item ended. */
+  function download(entry: Entry, transfer: Running): Promise<Ending> {
+    return putTogether(entry.streams) ? downloadTogether(entry, transfer) : downloadFile(entry, transfer);
+  }
+
   /**
-   * Downloads the stream of `entry` into its partial file and saves it, and resolves with how the item ended. A partial
-   * file that is not saved is discarded.
+   * Downloads the one stream of `entry` into its partial file and saves it, and resolves with how the item ended. A
+   * partial file that is not saved is discarded.
    */
-  async function download(entry: Entry, transfer: Running): Promise<Ending> {
+  async function downloadFile(entry: Entry, transfer: Running): Promise<Ending> {
     const { signal } = transfer.controller;
     let partial: PartialFile;
     let size: number;
@@ -325,20 +345,7 @@ export function createDownloads({
     }
 
     try {
-      size = await stream(entry.plugin, { url: entry.stream.url, headers: entry.stream.headers }, signal, (head) => {
-        if (head.status < 200 || head.status >= 300) {
-          throw new StatusError(head.status, head.url);
-        }
-
-        transfer.url = head.url;
-        transfer.total = head.size;
-
-        return async (bytes) => {
-          await partial.append(bytes);
-          transfer.received += bytes.length;
-          progressed();
-        };
-      });
+      size = await fetchStream(entry, entry.streams[0], transfer, partial);
     } catch (error) {
       await partial.close();
       await folders.discard(entry.id);
@@ -355,6 +362,94 @@ export function createDownloads({
 
       return endingOf(error, signal);
     }
+  }
+
+  /**
+   * Downloads the streams of `entry`, one after another, each into a file of its own in the item's partial folder, puts
+   * them together with ffmpeg and saves the result, and resolves with how the item ended. ffmpeg is looked for before
+   * the first stream is requested. A partial folder whose result is not saved is discarded.
+   */
+  async function downloadTogether(entry: Entry, transfer: Running): Promise<Ending> {
+    const { signal } = transfer.controller;
+
+    try {
+      await postprocess.ready();
+    } catch (error) {
+      return endingOf(error, signal);
+    }
+
+    try {
+      const folder = await folders.openFolder(entry.id);
+      const inputs: string[] = [];
+
+      for (const [index, requested] of entry.streams.entries()) {
+        const input = join(folder, String(index));
+        const partial = await folders.create(input);
+
+        delete transfer.url;
+        transfer.received = 0;
+        transfer.total = null;
+        transfer.streams = { done: index, count: entry.streams.length };
+        progressed();
+
+        try {
+          await fetchStream(entry, requested, transfer, partial);
+        } finally {
+          await partial.close();
+        }
+
+        inputs.push(input);
+      }
+
+      const result = join(folder, 'result');
+
+      transfer.streams = { done: entry.streams.length, count: entry.streams.length };
+      transfer.assembly = { fraction: null };
+      progressed();
+      await postprocess.assemble(
+        { inputs, output: result, container: containerExtension(entry.path) as ContainerExtension },
+        signal,
+        (fraction) => {
+          transfer.assembly = { fraction };
+          progressed();
+        }
+      );
+
+      const { size } = await stat(result);
+
+      return {
+        kind: 'finished',
+        savedPath: await folders.saveResult(entry.id, result, entry.folder, entry.path),
+        size,
+      };
+    } catch (error) {
+      await folders.discard(entry.id);
+
+      return endingOf(error, signal);
+    }
+  }
+
+  /**
+   * Requests `requested`, a stream of `entry`, in its plugin's session and writes its body to `partial`, telling how
+   * far it has got in `transfer`, and resolves with the bytes the body held.
+   */
+  function fetchStream(entry: Entry, requested: Stream, transfer: Running, partial: PartialFile): Promise<number> {
+    const { url, headers } = requested;
+
+    return stream(entry.plugin, { url, headers }, transfer.controller.signal, (head) => {
+      if (head.status < 200 || head.status >= 300) {
+        throw new StatusError(head.status, head.url);
+      }
+
+      transfer.url = head.url;
+      transfer.total = head.size;
+
+      return async (bytes) => {
+        await partial.append(bytes);
+        transfer.received += bytes.length;
+        progressed();
+      };
+    });
   }
 
   /**
@@ -408,19 +503,20 @@ export function createDownloads({
 
   return {
     enqueue(plugin, request) {
-      const [first] = request.streams;
-
-      if (first.kind === 'hls') {
+      if (request.streams.some((requested) => requested.kind === 'hls')) {
         throw createHostError({
           code: 'internal',
           message: 'ctx.downloads.enqueue was refused: HLS downloads are not available in this version of Wissel yet',
         });
       }
 
-      if (!sitesAllow(plugins.runnable(plugin)?.sites ?? [], new URL(first.url).hostname)) {
+      const sites = plugins.runnable(plugin)?.sites ?? [];
+      const outside = request.streams.find((requested) => !sitesAllow(sites, new URL(requested.url).hostname));
+
+      if (outside) {
         throw createHostError({
           code: 'forbidden',
-          message: `ctx.downloads.enqueue was refused: ${first.url} is not on a site the plugin declares`,
+          message: `ctx.downloads.enqueue was refused: ${outside.url} is not on a site the plugin declares`,
         });
       }
 
@@ -446,7 +542,7 @@ export function createDownloads({
         id,
         plugin,
         ...(request.title !== undefined && { title: request.title }),
-        stream: first,
+        streams: request.streams,
         path: request.path,
         folder,
         thumbnail: false,
@@ -473,7 +569,17 @@ export function createDownloads({
       })),
     transfers: () =>
       entries.flatMap(({ id, transfer }) =>
-        transfer ? [{ id, received: transfer.received, total: transfer.total }] : []
+        transfer
+          ? [
+              {
+                id,
+                received: transfer.received,
+                total: transfer.total,
+                ...(transfer.streams && { streams: transfer.streams }),
+                ...(transfer.assembly && { assembly: transfer.assembly }),
+              },
+            ]
+          : []
       ),
     history(before, limit) {
       const page = historyPage(database, before, limit);
@@ -565,8 +671,37 @@ function endingOf(error: unknown, signal: AbortSignal): Ending {
   return { kind: 'failed', failure: failureOf(error) };
 }
 
+/**
+ * Whether the streams `streams` are put together in one file, rather than saved as the one stream comes: several
+ * streams, or an HLS stream.
+ */
+function putTogether(streams: readonly Stream[]): boolean {
+  return streams.length > 1 || streams.some((requested) => requested.kind === 'hls');
+}
+
+/**
+ * The addresses the download of `entry`, running as `transfer`, is still to reach: its stream's, or the one its
+ * request reached once its response came, and those of the streams after it. None once its streams are put together.
+ */
+function addressesAhead(entry: Entry, transfer: Running): string[] {
+  if (transfer.assembly) {
+    return [];
+  }
+
+  const current = transfer.streams?.done ?? 0;
+
+  return [
+    transfer.url ?? entry.streams[current].url,
+    ...entry.streams.slice(current + 1).map((requested) => requested.url),
+  ];
+}
+
 /** Why a download that stopped with `error` failed. */
 function failureOf(error: unknown): Failure {
+  if (error instanceof FfmpegError) {
+    return { kind: 'ffmpeg', reason: error.reason, message: error.message };
+  }
+
   if (error instanceof StatusError) {
     return { kind: 'status', status: error.status, message: error.message };
   }
@@ -590,7 +725,7 @@ function entryOf(item: StoredItem): Entry {
     id: item.id,
     plugin: item.plugin,
     ...(item.title !== undefined && { title: item.title }),
-    stream: item.streams[0],
+    streams: item.streams,
     path: item.path,
     folder: item.folder,
     thumbnail: item.thumbnail !== undefined,
