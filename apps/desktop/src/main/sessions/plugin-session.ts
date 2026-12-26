@@ -12,24 +12,30 @@ import { filterAllows } from './filter';
 import { startGate } from './gate';
 import type { Gate, ResolvedAddress } from './gate';
 import { makeRequest } from './http';
-import type { HttpResponse, RequestContext } from './http';
+import type { HttpRequestContext, HttpResponse } from './http';
 import { MAX_IMAGE_BYTES, siteImage } from './images';
 import type { SiteImage } from './images';
 import { pluginPartition } from './partitions';
+import type { RequestContext } from './request';
 import { createSessions } from './sessions';
+import { streamRequest } from './stream';
+import type { StreamHead, StreamSink } from './stream';
 import { acceptLanguages, chromeUserAgent } from './user-agent';
 
 /** What a request of `ctx.http` is made for. */
-const HTTP_REQUEST: Pick<RequestContext, 'call' | 'limit'> = {
+const HTTP_REQUEST: Pick<HttpRequestContext, 'call' | 'limit'> = {
   call: 'ctx.http.request',
   limit: { bytes: MAX_HTTP_BODY_BYTES, reason: 'the most ctx.http hands to a plugin; a file this large is a download' },
 };
 
 /** What a request for an image the host shows is made for. */
-const IMAGE_REQUEST: Pick<RequestContext, 'call' | 'limit'> = {
+const IMAGE_REQUEST: Pick<HttpRequestContext, 'call' | 'limit'> = {
   call: 'A request for an image',
   limit: { bytes: MAX_IMAGE_BYTES, reason: 'the most an image the host shows may hold' },
 };
+
+/** What the request of a stream of a download is made for. */
+const DOWNLOAD_CALL = 'A download';
 
 /** The types of image the host asks a site for: those it shows. */
 const IMAGE_ACCEPT = 'image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.8';
@@ -50,6 +56,16 @@ export interface PluginSessions {
    * if the request is refused or fails, `signal` stops it, or what comes is no such image.
    */
   image(plugin: string, url: string, signal: AbortSignal): Promise<SiteImage | undefined>;
+  /**
+   * Fetches `stream`, a stream of a download of the plugin `plugin`, in its session (`streamRequest`), with no limit on
+   * its body, which goes to the sink `receive` gives for the response's head; stopped once `signal` is aborted.
+   */
+  stream(
+    plugin: string,
+    stream: Pick<HttpRequest, 'url' | 'headers'>,
+    signal: AbortSignal,
+    receive: (head: StreamHead) => StreamSink
+  ): Promise<number>;
 }
 
 export interface PluginSessionsOptions {
@@ -63,8 +79,9 @@ export interface PluginSessionsOptions {
  * partitions (`pluginPartition`), with no HTTP cache. A session sends the User-Agent of the Chrome inside Electron and
  * the user's languages, and makes every connection through a gate of its own (`startGate`), which lets through only
  * the sites the plugin may reach at the time, none while it may not run, and resolves names as the session does. The
- * session's filter cancels every request outside those sites as well. The requests of `ctx.http`, and those for the
- * images the host shows from the plugin's sites, are made in it with `net.request` (`makeRequest`).
+ * session's filter cancels every request outside those sites as well. The requests of `ctx.http`, those for the images
+ * the host shows from the plugin's sites, and those of the streams of its downloads are made in it with `net.request`
+ * (`makeRequest`, `streamRequest`).
  */
 export async function createPluginSessions({ plugins, languages }: PluginSessionsOptions): Promise<PluginSessions> {
   const userAgent = chromeUserAgent(app.userAgentFallback, app.getName());
@@ -106,22 +123,21 @@ export async function createPluginSessions({ plugins, languages }: PluginSession
     clear,
   });
 
+  /** What a request in the session of the plugin `plugin` is made with, stopped once `signal` is aborted. */
+  async function contextOf(plugin: string, signal: AbortSignal): Promise<Omit<RequestContext, 'call'>> {
+    const { session: ses, gate } = await sessions.of(plugin);
+
+    return { open: (options) => net.request({ ...options, session: ses }), gate, sites: () => sitesOf(plugin), signal };
+  }
+
   /** Makes `request` in the session of the plugin `plugin`, for what `purpose` names (`makeRequest`). */
   async function send(
     plugin: string,
     request: HttpRequest,
     signal: AbortSignal,
-    purpose: Pick<RequestContext, 'call' | 'limit'>
+    purpose: Pick<HttpRequestContext, 'call' | 'limit'>
   ): Promise<HttpResponse> {
-    const { session: ses, gate } = await sessions.of(plugin);
-
-    return makeRequest(request, {
-      ...purpose,
-      open: (options) => net.request({ ...options, session: ses }),
-      gate,
-      sites: () => sitesOf(plugin),
-      signal,
-    });
+    return makeRequest(request, { ...(await contextOf(plugin, signal)), ...purpose });
   }
 
   return {
@@ -138,6 +154,9 @@ export async function createPluginSessions({ plugins, languages }: PluginSession
 
         throw error;
       }
+    },
+    async stream(plugin, stream, signal, receive) {
+      return streamRequest(stream, { ...(await contextOf(plugin, signal)), call: DOWNLOAD_CALL }, receive);
     },
   };
 }
