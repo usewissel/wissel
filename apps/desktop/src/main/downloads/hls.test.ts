@@ -406,7 +406,7 @@ describe('fetchSegments', () => {
     vi.useFakeTimers();
 
     const file = memoryFile();
-    const broken = createHostError({ code: 'network', message: 'A download: the response broke off' });
+    const broken = createHostError({ code: 'network', message: 'A download failed: the response broke off' });
 
     answer(`${BASE}/0.ts`, { body: 'zero|' });
     answer(`${BASE}/1.ts`, { body: 'half', error: broken }, { status: 503 }, { body: 'one|' });

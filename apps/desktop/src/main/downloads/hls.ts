@@ -199,7 +199,7 @@ async function fetchResource({ request, headers }: HlsFetch, resource: PlaylistR
   if (range && received !== range.length) {
     throw createHostError({
       code: 'network',
-      message: `A download: ${url} answered with ${received} bytes of the ${range.length} asked`,
+      message: `A download failed: ${url} answered with ${received} bytes of the ${range.length} asked`,
     });
   }
 }
