@@ -680,8 +680,8 @@ function putTogether(streams: readonly Stream[]): boolean {
 }
 
 /**
- * The addresses the download of `entry`, running as `transfer`, is still to request: the one its stream reached, once
- * its response came, and those of the streams after it. None once its streams are put together.
+ * The addresses the download of `entry`, running as `transfer`, is still to reach: its stream's, or the one its
+ * request reached once its response came, and those of the streams after it. None once its streams are put together.
  */
 function addressesAhead(entry: Entry, transfer: Running): string[] {
   if (transfer.assembly) {
@@ -691,7 +691,7 @@ function addressesAhead(entry: Entry, transfer: Running): string[] {
   const current = transfer.streams?.done ?? 0;
 
   return [
-    ...(transfer.url === undefined ? [] : [transfer.url]),
+    transfer.url ?? entry.streams[current].url,
     ...entry.streams.slice(current + 1).map((requested) => requested.url),
   ];
 }

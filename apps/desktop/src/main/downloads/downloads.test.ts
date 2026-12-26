@@ -580,6 +580,19 @@ describe('createDownloads', () => {
       expect(await historyOnceDone(downloads)).toEqual([{ path: 'a', ending: { kind: 'stopped', reason: 'plugin' } }]);
     });
 
+    it("stops a download once its plugin's sites no longer take its address, before its response comes", async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('a'));
+
+      const call = await callFor('https://archive.org/a');
+
+      changePlugins(() => sites.set(PLUGIN, ['gallery.example']));
+
+      expect(call.signal.aborted).toBe(true);
+      expect(await historyOnceDone(downloads)).toEqual([{ path: 'a', ending: { kind: 'stopped', reason: 'plugin' } }]);
+    });
+
     it('retries an item from the start, at the end of the queue, once its plugin may run again', async () => {
       const downloads = create();
 
