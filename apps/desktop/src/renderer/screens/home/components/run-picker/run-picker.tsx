@@ -4,12 +4,10 @@ import { useTranslation } from 'react-i18next';
 
 import { pickerThumbnailUrl } from '../../../../../shared/ipc/media';
 import type { OpenPicker } from '../../../../../shared/ipc/pickers';
+import { formatSize, Thumbnail } from '../../../../components';
 import { client, failureMessage } from '../../../../ipc/client';
 
 import classes from './run-picker.module.css';
-
-/** The decimal units of a size, smallest first. */
-const SIZE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte'] as const;
 
 interface RunPickerProps {
   picker: OpenPicker;
@@ -113,22 +111,4 @@ export function RunPicker({ picker, name }: RunPickerProps) {
       )}
     </section>
   );
-}
-
-/** The thumbnail of an option, from the media host, left out if the host has none to give. */
-function Thumbnail({ url }: { url: string }) {
-  const [failed, setFailed] = useState(false);
-
-  return failed ? null : <img src={url} alt="" loading="lazy" onError={() => setFailed(true)} />;
-}
-
-/** `bytes` in the largest decimal unit that keeps the number at 1 or above, as the system shows sizes: 1.5 GB. */
-function formatSize(bytes: number, language: string): string {
-  const power = Math.min(Math.floor(Math.log10(Math.max(bytes, 1)) / 3), SIZE_UNITS.length - 1);
-
-  return new Intl.NumberFormat(language, {
-    style: 'unit',
-    unit: SIZE_UNITS[power],
-    maximumFractionDigits: power === 0 ? 0 : 1,
-  }).format(bytes / 1000 ** power);
 }

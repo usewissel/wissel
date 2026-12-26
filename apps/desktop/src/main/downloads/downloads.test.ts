@@ -634,6 +634,10 @@ describe('createDownloads', () => {
       await vi.waitFor(() => expect(downloads.queue()).toEqual([expect.objectContaining({ thumbnail: true })]));
 
       expect(await downloads.thumbnail(1)).toEqual({ bytes: Buffer.from('a PNG'), type: 'image/png' });
+
+      await rm(join(base, 'thumbnails', '1'));
+
+      expect(await downloads.thumbnail(1)).toBeUndefined();
     });
 
     it('leaves an item without a thumbnail that cannot be had', async () => {

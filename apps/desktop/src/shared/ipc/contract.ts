@@ -1,5 +1,12 @@
 import * as z from 'zod';
 
+import {
+  downloadItemSchema,
+  historyCursorSchema,
+  historyPageSchema,
+  queuedItemSchema,
+  transferSchema,
+} from './downloads';
 import { isWebLink, MAX_LINK_LENGTH } from './links';
 import { openPickerSchema, rememberedChoiceSchema } from './pickers';
 import { installedPluginSchema, reviewOutcomeSchema } from './plugins';
@@ -17,6 +24,13 @@ const pickersSchema = z.array(openPickerSchema);
 
 const rememberedSchema = z.array(rememberedChoiceSchema);
 
+const downloadsSchema = z.array(queuedItemSchema);
+
+const transfersSchema = z.array(transferSchema);
+
+/** A number that grows whenever the history of downloads changes, at which the interface asks for its pages again. */
+const historySchema = z.number().int().nonnegative();
+
 /** The state of the main process that the interface mirrors, by slice, each with the revision of its last change. */
 const stateSnapshotSchema = z.object({
   app: z.object({ revision: revisionSchema, value: appInfoSchema }),
@@ -28,6 +42,12 @@ const stateSnapshotSchema = z.object({
   pickers: z.object({ revision: revisionSchema, value: pickersSchema }),
   /** The answers the user asked the picker to remember, in the order they were first remembered. */
   remembered: z.object({ revision: revisionSchema, value: rememberedSchema }),
+  /** The items of the download queue, in the order they were queued. */
+  downloads: z.object({ revision: revisionSchema, value: downloadsSchema }),
+  /** How far the items downloading have got, told at most every 100 ms. */
+  transfers: z.object({ revision: revisionSchema, value: transfersSchema }),
+  /** The changes to the history of downloads, counted. */
+  history: z.object({ revision: revisionSchema, value: historySchema }),
 });
 
 /** A change to one slice of the mirrored state: the slice whole, with the revision of the change. */
@@ -37,6 +57,9 @@ const stateChangeSchema = z.discriminatedUnion('slice', [
   z.object({ slice: z.literal('runs'), revision: revisionSchema, value: runsSchema }),
   z.object({ slice: z.literal('pickers'), revision: revisionSchema, value: pickersSchema }),
   z.object({ slice: z.literal('remembered'), revision: revisionSchema, value: rememberedSchema }),
+  z.object({ slice: z.literal('downloads'), revision: revisionSchema, value: downloadsSchema }),
+  z.object({ slice: z.literal('transfers'), revision: revisionSchema, value: transfersSchema }),
+  z.object({ slice: z.literal('history'), revision: revisionSchema, value: historySchema }),
 ]);
 
 const pluginIdSchema = z.strictObject({ id: z.string() });
@@ -88,6 +111,20 @@ export const calls = {
   },
   /** Forgets the answer remembered for the plugin under the question. */
   'pickers:forget': { args: z.strictObject({ id: z.string(), rememberAs: z.string() }), result: z.void() },
+  /** A page of 50 items of the history of downloads, the last to end first, after the cursor, or from the start. */
+  'downloads:history': {
+    args: z.strictObject({ before: historyCursorSchema.nullable() }),
+    result: historyPageSchema,
+  },
+  /** Cancels the item of the download queue; an item no longer in the queue is let be. */
+  'downloads:cancel': { args: downloadItemSchema, result: z.void() },
+  /**
+   * Queues again from the start the item that failed, was cancelled or stopped, if its plugin may run now; `unavailable`
+   * if it may not.
+   */
+  'downloads:retry': { args: downloadItemSchema, result: z.enum(['queued', 'unavailable']) },
+  /** Shows the saved file of the finished item in the system's file manager; `missing` if it is no longer there. */
+  'downloads:reveal': { args: downloadItemSchema, result: z.enum(['shown', 'missing']) },
 } satisfies Record<string, { args: z.ZodType; result: z.ZodType }>;
 
 /** The events the main process sends to the interface: the schema of each event's payload. */

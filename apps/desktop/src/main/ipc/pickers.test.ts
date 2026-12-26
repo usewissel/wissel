@@ -27,8 +27,9 @@ const choice: RememberedChoice = { plugin: ID, rememberAs: 'quality', optionId: 
 describe('mirrorPickers', () => {
   it('sends the slices of the open pickers and of the remembered answers whole whenever they change', () => {
     const changes: StateChange[] = [];
-    const mirror = createMirror({ app, plugins: [], runs: [], pickers: [], remembered: [] }, (change) =>
-      changes.push(change)
+    const mirror = createMirror(
+      { app, plugins: [], runs: [], pickers: [], remembered: [], downloads: [], transfers: [], history: 0 },
+      (change) => changes.push(change)
     );
     let open: OpenPicker[] = [];
     let remembered: RememberedChoice[] = [];

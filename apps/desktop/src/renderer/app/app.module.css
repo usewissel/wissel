@@ -1,3 +1,15 @@
 .app {
+  display: flex;
+  flex-direction: column;
   height: 100%;
+}
+
+.screen {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.screen[hidden] {
+  display: none;
 }

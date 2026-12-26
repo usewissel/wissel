@@ -13,7 +13,7 @@ const sdkStandsAlone = {
  */
 const mainModuleImports = {
   downloads: ['plugins', 'storage'],
-  ipc: ['matching', 'picker', 'plugins', 'runtime', 'window'],
+  ipc: ['downloads', 'matching', 'picker', 'plugins', 'runtime', 'window'],
   matching: ['plugins'],
   picker: ['plugins', 'storage'],
   plugins: ['storage'],
@@ -47,6 +47,20 @@ function modulesNotImportedBy(module) {
   return {
     regex: `^(\\.\\./)+(${refused.join('|')})(/|$)`,
     message: `The ${module} module imports only the modules its row in mainModuleImports names (ADR-0018).`,
+  };
+}
+
+/** The screens of the host interface, none of which imports another (ADR-0018). */
+const rendererScreens = ['downloads', 'home'];
+
+/** Refuses imports of the screens of the host interface other than `screen`. */
+function otherScreens(screen) {
+  const others = rendererScreens.filter((other) => other !== screen);
+
+  return {
+    regex: `^(\\.\\./)+(screens/)?(${others.join('|')})(/|$)`,
+    message:
+      'A screen of the host interface imports no other screen; what screens share lives in components/ (ADR-0018).',
   };
 }
 
@@ -142,6 +156,15 @@ export default defineConfig(
       'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'preload', 'sandbox'), electronAndNode] }],
     },
   },
+  ...rendererScreens.map((screen) => ({
+    files: [`apps/desktop/src/renderer/screens/${screen}/**`],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [otherProcesses('main', 'preload', 'sandbox'), electronAndNode, otherScreens(screen)] },
+      ],
+    },
+  })),
   {
     files: ['apps/desktop/src/sandbox/**'],
     rules: {

@@ -1,0 +1,222 @@
+import { useId, useState } from 'react';
+import { Button, Heading, Text } from '@urapps/ui';
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+
+import type { HistoryItem } from '../../../../../shared/ipc/downloads';
+import { downloadThumbnailUrl } from '../../../../../shared/ipc/media';
+import { formatSize } from '../../../../components';
+import { client, failureMessage } from '../../../../ipc/client';
+import { useHostStore } from '../../../../state/store';
+import { itemTitle, pluginName, pluginRunnable } from '../../items';
+import { useDownloadHistory } from '../../use-download-history';
+import { DownloadRow } from '../download-row';
+
+import classes from './download-history.module.css';
+
+type Failure = Extract<HistoryItem['ending'], { kind: 'failed' }>['failure'];
+
+/** The system's codes for a file that may not be written, and for a disk with no space left. */
+const NO_ACCESS = new Set(['EPERM', 'EACCES']);
+const NO_SPACE = 'ENOSPC';
+
+/**
+ * The history of downloads, the last to end first, a page at a time: how each item ended, with the saved file of one
+ * that finished to show in Finder, and the others to retry while their plugin may run. Tells that nothing has been
+ * downloaded while the history and the queue are both empty, and why the history could not be had, above what is
+ * shown of it.
+ */
+export function DownloadHistory() {
+  const { t } = useTranslation();
+  const headingId = useId();
+  const history = useDownloadHistory();
+  const plugins = useHostStore((state) => state.plugins);
+  const queued = useHostStore((state) => state.downloads.length);
+  const error = history.error !== null && (
+    <Text size="s" color="danger">
+      {t('downloads.failed', { message: history.error })}
+    </Text>
+  );
+
+  if (history.loading) {
+    return error;
+  }
+
+  if (history.items.length === 0) {
+    return queued === 0 ? <Text color="secondary">{t('downloads.empty')}</Text> : null;
+  }
+
+  return (
+    <section className={classes.history} aria-labelledby={headingId}>
+      <Heading id={headingId} tag="h2" size="xs">
+        {t('downloads.history.label')}
+      </Heading>
+      {error}
+      <ul className={classes.items}>
+        {history.items.map((item) => (
+          <HistoryRow
+            key={item.id}
+            item={item}
+            plugin={pluginName(plugins, item.plugin)}
+            runnable={pluginRunnable(plugins, item.plugin)}
+          />
+        ))}
+      </ul>
+      {history.more && (
+        <Button size="s" variant="ghost" color="secondary" className={classes.more} onClick={history.showMore}>
+          {t('downloads.history.more')}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+interface HistoryRowProps {
+  item: HistoryItem;
+  /** The name of the item's plugin. */
+  plugin: string;
+  /** Whether the item's plugin may run now, which a retry needs. */
+  runnable: boolean;
+}
+
+/** A word about a command the user gave on an item, as it turned out. */
+interface Notice {
+  text: string;
+  color: 'warning' | 'danger';
+}
+
+function HistoryRow({ item, plugin, runnable }: HistoryRowProps) {
+  const { t } = useTranslation();
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const title = itemTitle(item);
+  const { ending } = item;
+
+  async function reveal() {
+    setNotice(null);
+
+    try {
+      if ((await client.invoke('downloads:reveal', { id: item.id })) === 'missing') {
+        setNotice({ text: t('downloads.history.missing'), color: 'warning' });
+      }
+    } catch (cause) {
+      setNotice({ text: t('downloads.failed', { message: failureMessage(cause) }), color: 'danger' });
+    }
+  }
+
+  async function retry() {
+    setNotice(null);
+
+    try {
+      if ((await client.invoke('downloads:retry', { id: item.id })) === 'unavailable') {
+        setNotice({ text: t('downloads.history.unavailable', { name: plugin }), color: 'warning' });
+      }
+    } catch (cause) {
+      setNotice({ text: t('downloads.failed', { message: failureMessage(cause) }), color: 'danger' });
+    }
+  }
+
+  return (
+    <DownloadRow
+      title={title}
+      plugin={plugin}
+      thumbnail={item.thumbnail ? downloadThumbnailUrl(item.id) : undefined}
+      actions={
+        ending.kind === 'finished' ? (
+          <Button
+            size="s"
+            variant="outlined"
+            color="secondary"
+            aria-label={t('downloads.history.revealLabel', { title })}
+            onClick={() => void reveal()}>
+            {t('downloads.history.reveal')}
+          </Button>
+        ) : (
+          <Button
+            size="s"
+            variant="outlined"
+            color="secondary"
+            disabled={!runnable}
+            aria-label={t('downloads.history.retryLabel', { title })}
+            onClick={() => void retry()}>
+            {t('downloads.history.retry')}
+          </Button>
+        )
+      }>
+      <Ending ending={ending} plugin={plugin} />
+      {notice !== null && (
+        <Text size="s" color={notice.color}>
+          {notice.text}
+        </Text>
+      )}
+    </DownloadRow>
+  );
+}
+
+/** How an item ended, in words, with what the main process told of a failure where it says more than the words. */
+function Ending({ ending, plugin }: { ending: HistoryItem['ending']; plugin: string }) {
+  const { t, i18n } = useTranslation();
+
+  if (ending.kind === 'finished') {
+    return (
+      <Text size="s" color="success" className={classes.text}>
+        {t('downloads.history.finished', { path: ending.savedPath, size: formatSize(ending.size, i18n.language) })}
+      </Text>
+    );
+  }
+
+  if (ending.kind === 'cancelled') {
+    return (
+      <Text size="s" color="secondary">
+        {t('downloads.history.cancelled')}
+      </Text>
+    );
+  }
+
+  if (ending.kind === 'stopped') {
+    return (
+      <Text size="s" color="warning">
+        {ending.reason === 'plugin'
+          ? t('downloads.history.stopped.plugin', { name: plugin })
+          : t('downloads.history.stopped.quit')}
+      </Text>
+    );
+  }
+
+  const { failure } = ending;
+
+  return (
+    <>
+      <Text size="s" color="danger">
+        {failureText(failure, plugin, t)}
+      </Text>
+      {failure.kind !== 'status' && !(failure.kind === 'file' && failure.code === NO_SPACE) && (
+        <Text size="xs" color="secondary" className={classes.text}>
+          {failure.message}
+        </Text>
+      )}
+    </>
+  );
+}
+
+/** What went wrong with a download that failed, in words. */
+function failureText(failure: Failure, plugin: string, t: TFunction): string {
+  if (failure.kind === 'status') {
+    return t('downloads.history.failed.status', { status: failure.status });
+  }
+
+  if (failure.kind === 'file') {
+    if (failure.code !== undefined && NO_ACCESS.has(failure.code)) {
+      return t('downloads.history.failed.access');
+    }
+
+    if (failure.code === NO_SPACE) {
+      return t('downloads.history.failed.space');
+    }
+
+    return t('downloads.history.failed.file');
+  }
+
+  return failure.kind === 'forbidden'
+    ? t('downloads.history.failed.forbidden', { name: plugin })
+    : t('downloads.history.failed.network');
+}

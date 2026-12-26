@@ -9,8 +9,9 @@ const updatedApp = { name: 'Wissel', version: '0.1.0' };
 
 function setUp() {
   const changes: StateChange[] = [];
-  const mirror = createMirror({ app, plugins: [], runs: [], pickers: [], remembered: [] }, (change) =>
-    changes.push(change)
+  const mirror = createMirror(
+    { app, plugins: [], runs: [], pickers: [], remembered: [], downloads: [], transfers: [], history: 0 },
+    (change) => changes.push(change)
   );
 
   return { changes, mirror };
@@ -26,6 +27,9 @@ describe('createMirror', () => {
       runs: { revision: 0, value: [] },
       pickers: { revision: 0, value: [] },
       remembered: { revision: 0, value: [] },
+      downloads: { revision: 0, value: [] },
+      transfers: { revision: 0, value: [] },
+      history: { revision: 0, value: 0 },
     });
     expect(changes).toEqual([]);
   });
@@ -42,6 +46,9 @@ describe('createMirror', () => {
       runs: { revision: 0, value: [] },
       pickers: { revision: 0, value: [] },
       remembered: { revision: 0, value: [] },
+      downloads: { revision: 0, value: [] },
+      transfers: { revision: 0, value: [] },
+      history: { revision: 0, value: 0 },
     });
   });
 
@@ -66,6 +73,9 @@ describe('createMirror', () => {
       runs: { revision: 0, value: [] },
       pickers: { revision: 0, value: [] },
       remembered: { revision: 0, value: [] },
+      downloads: { revision: 0, value: [] },
+      transfers: { revision: 0, value: [] },
+      history: { revision: 0, value: 0 },
     });
   });
 });

@@ -84,8 +84,9 @@ if (!app.requestSingleInstanceLock()) {
         icon: (id) => plugins.icon(id),
         reviewIcon: (token) => plugins.reviewIcon(token),
         thumbnail: (token, index) => picker.thumbnail(token, index),
+        downloadThumbnail: (id) => downloads.thumbnail(id),
       });
-      registerIpc(plugins, createMatching(plugins), runtime, picker);
+      registerIpc({ plugins, matching: createMatching(plugins), runtime, picker, downloads });
       createHostWindow();
 
       app.on('second-instance', () => showHostWindow());

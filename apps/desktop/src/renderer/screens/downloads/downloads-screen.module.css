@@ -1,0 +1,6 @@
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-m);
+  padding: var(--uu-space-l);
+}

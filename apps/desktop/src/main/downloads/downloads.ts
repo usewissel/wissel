@@ -119,7 +119,7 @@ export interface Downloads {
   retry(id: number): 'queued' | 'unavailable';
   /** The absolute path the item `id` was saved at, if it finished. */
   file(id: number): string | undefined;
-  /** The thumbnail kept for the item `id`, if it has one. */
+  /** The thumbnail kept for the item `id`, if it has one and its file is still there. */
   thumbnail(id: number): Promise<DownloadImage | undefined>;
   /**
    * Stops every item not over yet as the app quits, and every download with it, and changes the database no more, so
@@ -533,7 +533,15 @@ export function createDownloads({
         return undefined;
       }
 
-      return { bytes: await readFile(join(thumbnails, String(id))), type: item.thumbnail };
+      try {
+        return { bytes: await readFile(join(thumbnails, String(id))), type: item.thumbnail };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          return undefined;
+        }
+
+        throw error;
+      }
     },
     close() {
       closed = true;
