@@ -29,7 +29,11 @@
         "invalid": "Its files have problems",
         "open": "Open link",
         "openLabel": "Open the link with {{name}}",
-        "running": "Running"
+        "running": "Running",
+        "remembered": "Choices {{name}} remembers",
+        "rememberedChoice": "Remembers your choice: {{label}}",
+        "forget": "Forget",
+        "forgetLabel": "Forget the choice {{label}}"
       },
       "removal": {
         "title": "Remove {{name}}?",
@@ -76,7 +80,13 @@
       "cancelling": "Cancelling…",
       "cancelLabel": "Cancel what {{name}} is doing with the link",
       "close": "Close",
-      "closeLabel": "Close what {{name}} did with the link"
+      "closeLabel": "Close what {{name}} did with the link",
+      "picker": {
+        "title": "Choose one",
+        "remember": "Remember my choice for {{name}}. You can forget it on its card.",
+        "close": "Close",
+        "closeLabel": "Close what {{name}} asks without choosing"
+      }
     }
   }
 }
