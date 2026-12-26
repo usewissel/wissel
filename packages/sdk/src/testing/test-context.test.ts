@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createHostError } from '../plugin/host-error.js';
 import { definePlugin } from '../plugin/plugin.js';
 import { safeFileName } from '../rules/paths.js';
+import { MAX_QUEUED_DOWNLOADS } from '../schemas/context/downloads.js';
 import { MAX_HTTP_BODY_BYTES } from '../schemas/context/http.js';
 import type { ManifestInput } from '../schemas/manifest/manifest.js';
 
@@ -271,6 +272,23 @@ describe('createTestContext', () => {
         code: 'forbidden',
         message: expect.stringMatching(/^ctx\.downloads\.enqueue was refused: https:\/\/example\.com\/x\.mp4 is not/),
       });
+    });
+
+    it('a download past the most the queue holds of a plugin, as too-large', async () => {
+      const queueing = createTestContext({ manifest });
+      const download = (index: number) =>
+        queueing.ctx.downloads.enqueue({ streams: [{ url: 'https://archive.org/x.mp4' }], path: `${index}.mp4` });
+
+      for (let index = 0; index < MAX_QUEUED_DOWNLOADS; index++) {
+        await download(index);
+      }
+
+      await expect(download(MAX_QUEUED_DOWNLOADS)).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'too-large',
+        message: expect.stringMatching(/^ctx\.downloads\.enqueue was refused: the queue holds at most 1000/),
+      });
+      expect(queueing.downloads).toHaveLength(MAX_QUEUED_DOWNLOADS);
     });
 
     it.each(['../../.ssh/id_rsa', '/etc/passwd', '.hidden'])('a file at %j', async (path) => {

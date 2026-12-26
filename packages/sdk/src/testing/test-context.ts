@@ -6,6 +6,7 @@ import type { ChooseRequest, Context, SettingsOf } from '../plugin/plugin.js';
 import { sitesAllow } from '../rules/sites.js';
 import { parseContextCall } from '../schemas/context/calls.js';
 import type { ContextCallArgs, ContextCallName } from '../schemas/context/calls.js';
+import { MAX_QUEUED_DOWNLOADS } from '../schemas/context/downloads.js';
 import type { DownloadRequest } from '../schemas/context/downloads.js';
 import { httpResponseSchema, MAX_HTTP_BODY_BYTES } from '../schemas/context/http.js';
 import type { HttpRequest } from '../schemas/context/http.js';
@@ -61,7 +62,10 @@ export interface TestContext<S extends SettingsOf<S> = SettingsValues> {
   /** What the plugin asked the user to choose from, as the picker shows it. */
   readonly choices: ChooseRequestData[];
 
-  /** The downloads the plugin queued. */
+  /**
+   * The downloads the plugin queued. None of them is ever over, so a plugin that queues more than the host's queue
+   * holds of it is refused as `too-large`, as the host refuses it.
+   */
   readonly downloads: DownloadRequest[];
 
   /** The files the plugin wrote, by path; a later write to a path replaces an earlier one. */
@@ -139,6 +143,13 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
 
             for (const stream of parsed.streams) {
               checkSite(manifest, 'ctx.downloads.enqueue', stream.url);
+            }
+
+            if (test.downloads.length >= MAX_QUEUED_DOWNLOADS) {
+              throw createHostError({
+                code: 'too-large',
+                message: `ctx.downloads.enqueue was refused: the queue holds at most ${MAX_QUEUED_DOWNLOADS} downloads of a plugin that are not over`,
+              });
             }
 
             test.downloads.push(parsed);

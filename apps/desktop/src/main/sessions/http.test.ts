@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GateOutcome } from './gate';
 import { makeRequest } from './http';
-import type { HttpResponse, RequestContext } from './http';
+import type { HttpRequestContext, HttpResponse } from './http';
 
 /** A request in a plugin's session, played by the test. */
 class FakeRequest extends EventEmitter {
@@ -56,7 +56,7 @@ class FakeRequest extends EventEmitter {
 
 const SITES = ['archive.org', '*.archive.org', 'localhost'];
 
-const HTTP_REQUEST: Pick<RequestContext, 'call' | 'limit'> = {
+const HTTP_REQUEST: Pick<HttpRequestContext, 'call' | 'limit'> = {
   call: 'ctx.http.request',
   limit: { bytes: MAX_HTTP_BODY_BYTES, reason: 'the most ctx.http hands to a plugin; a file this large is a download' },
 };
@@ -85,7 +85,7 @@ afterEach(() => {
 function send(
   request: HttpRequest,
   sites: readonly string[] = SITES,
-  purpose: Pick<RequestContext, 'call' | 'limit'> = HTTP_REQUEST
+  purpose: Pick<HttpRequestContext, 'call' | 'limit'> = HTTP_REQUEST
 ): Promise<HttpResponse> {
   return makeRequest(request, {
     ...purpose,

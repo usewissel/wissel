@@ -7,7 +7,14 @@ export type {
   ContextCallParse,
   ContextCallResult,
 } from './context/calls.js';
-export { downloadRequestSchema, itemKeySchema, streamSchema } from './context/downloads.js';
+export {
+  downloadRequestSchema,
+  itemKeySchema,
+  itemKeysSchema,
+  MAX_QUEUED_DOWNLOADS,
+  streamSchema,
+} from './context/downloads.js';
+export { fileWriteSchema, MAX_FILE_BYTES } from './context/files.js';
 export { headersSchema, httpRequestSchema, httpResponseSchema, MAX_HTTP_BODY_BYTES } from './context/http.js';
 export { localeFileSchema } from './manifest/locale.js';
 export { manifestSchema, pluginIdSchema } from './manifest/manifest.js';

@@ -1,0 +1,602 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { createHostError, isHostError } from '@wissel/sdk';
+import type { DownloadRequest, Stream } from '@wissel/sdk';
+import { MAX_QUEUED_DOWNLOADS, sitesAllow } from '@wissel/sdk/schemas';
+
+import type { Plugins } from '../plugins';
+
+import { createDownloadFolders } from './files';
+import type { PartialFile } from './files';
+import {
+  downloadedKeys,
+  endItem,
+  hasItems,
+  historyPage,
+  insertItem,
+  requeueItem,
+  setThumbnail,
+  stopUnfinished,
+  storedItem,
+} from './history';
+import type { Ending, Failure, HistoryCursor, StoredItem, ThumbnailType } from './history';
+
+/** How many items download at once, in the whole app. */
+const RUNNING = 3;
+
+/** How many thumbnails of items are fetched at once, in the whole app. */
+const FETCHING_THUMBNAILS = 2;
+
+/** How often, at most, the progress of the items downloading is told, in milliseconds. */
+const PROGRESS_INTERVAL = 100;
+
+/** The head of the response to a stream's request: the address it reached, its status, and its body's size, if known. */
+export interface StreamHead {
+  url: string;
+  status: number;
+  size: number | null;
+}
+
+/** Takes the pieces of a stream's body, one at a time: the next waits until the promise it returns settles. */
+export type StreamSink = (bytes: Uint8Array) => Promise<void>;
+
+/** An image fetched from a plugin's site to show: its bytes and their type. */
+export interface DownloadImage {
+  bytes: Uint8Array;
+  type: ThumbnailType;
+}
+
+/** An item of the queue, not over yet, as the interface shows it. */
+export interface QueuedItem {
+  id: number;
+  plugin: string;
+  title?: string;
+  /** The path the plugin asked for, relative to its download folder. */
+  path: string;
+  thumbnail: boolean;
+  /** Whether it is downloading, rather than waiting for its turn. */
+  downloading: boolean;
+}
+
+/** How far an item that is downloading has got: the bytes it received, of those its response told, if it told. */
+export interface Transfer {
+  id: number;
+  received: number;
+  total: number | null;
+}
+
+/** An item of the history, over, as the interface shows it. */
+export interface HistoryItem {
+  id: number;
+  plugin: string;
+  title?: string;
+  /** The path the plugin asked for, relative to its download folder. */
+  path: string;
+  thumbnail: boolean;
+  endedAt: number;
+  ending: Ending;
+}
+
+/** The items of a page of the history, and where the next page starts, if there is one. */
+export interface HistoryPage {
+  items: HistoryItem[];
+  next: HistoryCursor | null;
+}
+
+/** What changed: the items of the queue, the progress of those downloading, or the history. */
+export type DownloadsPart = 'queue' | 'transfers' | 'history';
+
+/** The host's download queue, its history, and the files plugins write. */
+export interface Downloads {
+  /**
+   * Queues `request`, a download request of the plugin `plugin` that parsed (`ctx.downloads.enqueue`), without waiting
+   * for the download. Throws a `HostError`: `internal` for an HLS stream, not available yet; `forbidden` for a stream
+   * outside the plugin's sites; `too-large` while the queue holds the most items of the plugin it holds.
+   */
+  enqueue(plugin: string, request: DownloadRequest): void;
+  /** Those of `keys` that name an item of the plugin `plugin` that finished, in their order. */
+  downloaded(plugin: string, keys: readonly string[]): string[];
+  /** Writes a text file of the plugin `plugin` in its download folder (`ctx.files.write`). */
+  write(plugin: string, path: string, content: string, signal: AbortSignal): Promise<void>;
+  /** The items of the queue, in the order they were queued. */
+  queue(): QueuedItem[];
+  /** The progress of the items downloading, in the order they were queued. */
+  transfers(): Transfer[];
+  /** A page of at most `limit` items of the history, the last to end first, after `before`, or from the start. */
+  history(before: HistoryCursor | null, limit: number): HistoryPage;
+  /**
+   * Calls `listener` with what changed after every change, the progress of the items downloading at most every 100
+   * ms, until the returned function is called.
+   */
+  onChange(listener: (part: DownloadsPart) => void): () => void;
+  /** Cancels the item `id` of the queue; an item no longer in the queue is let be. */
+  cancel(id: number): void;
+  /**
+   * Queues again from the start the item `id`, which failed, was cancelled or stopped, if its plugin may run now;
+   * `unavailable` if it may not. An item already queued again is let be. Throws for an item that finished, or none.
+   */
+  retry(id: number): 'queued' | 'unavailable';
+  /** The absolute path the item `id` was saved at, if it finished. */
+  file(id: number): string | undefined;
+  /** The thumbnail kept for the item `id`, if it has one. */
+  thumbnail(id: number): Promise<DownloadImage | undefined>;
+  /**
+   * Stops every item not over yet as the app quits, and every download with it, and changes the database no more, so
+   * that it may be closed. The partial files are deleted when the app next starts.
+   */
+  close(): void;
+}
+
+export interface DownloadsOptions {
+  database: DatabaseSync;
+  plugins: Pick<Plugins, 'runnable' | 'onChange'>;
+  /** The root folder, which holds the download folder of every plugin. */
+  root: string;
+  /** Marks `file` as a file from the internet. */
+  mark(file: string): Promise<void>;
+  /** The folder the thumbnails of the items are kept in, a file for each. */
+  thumbnails: string;
+  /**
+   * Requests `stream` in the session of the plugin `plugin`, with no limit on its body, which goes to the sink
+   * `receive` gives for the response's head; resolves with the bytes of the body, and stops once `signal` is aborted.
+   */
+  stream(
+    plugin: string,
+    stream: Pick<Stream, 'url' | 'headers'>,
+    signal: AbortSignal,
+    receive: (head: StreamHead) => StreamSink
+  ): Promise<number>;
+  /** Fetches the image at `url` in the session of the plugin `plugin`, if it is one the host shows. */
+  image(plugin: string, url: string, signal: AbortSignal): Promise<DownloadImage | undefined>;
+}
+
+/** An item of the queue as the module keeps it. */
+interface Entry {
+  id: number;
+  plugin: string;
+  title?: string;
+  stream: Stream;
+  path: string;
+  folder: string;
+  thumbnail: boolean;
+  /** The download of the item, while it runs. */
+  transfer?: Running;
+}
+
+/** The thumbnail at `url` of the item `id` of the plugin `plugin`, waiting for its turn to be fetched. */
+interface WantedThumbnail {
+  id: number;
+  plugin: string;
+  url: string;
+}
+
+/** The download of an item while it runs, stopped by aborting its controller with how the item ends. */
+interface Running {
+  controller: AbortController;
+  /** The address its request reached, once its response came. */
+  url?: string;
+  received: number;
+  total: number | null;
+}
+
+/** The refusal of a response whose status the download does not take. */
+class StatusError extends Error {
+  constructor(
+    readonly status: number,
+    url: string
+  ) {
+    super(`${url} answered with the status ${status}`);
+  }
+}
+
+/**
+ * Keeps the host's download queue in `database`, one for every plugin, and downloads its items, three at a time in the
+ * order they were queued, each as a stream of its plugin's session written to a partial file and saved in the plugin's
+ * download folder (`createDownloadFolders`). The progress of an item lives in memory alone; the database learns when
+ * an item is queued and how it ended. An item stops once its plugin may no longer run, or once its plugin's sites no
+ * longer take the address it downloads from; reading the plugin again or updating it does not stop it otherwise. Items
+ * an earlier run of the app left not over are stopped as quit, and their partial files deleted, when it starts. The
+ * thumbnails of the items are fetched two at a time, in the order the items were queued.
+ */
+export function createDownloads({
+  database,
+  plugins,
+  root,
+  mark,
+  thumbnails,
+  stream,
+  image,
+}: DownloadsOptions): Downloads {
+  const folders = createDownloadFolders({ root, mark });
+  const entries: Entry[] = [];
+  const listeners = new Set<(part: DownloadsPart) => void>();
+  const wantedThumbnails: WantedThumbnail[] = [];
+  const thumbnailFetches = new AbortController();
+  let fetchingThumbnails = 0;
+  let progressTimer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+
+  stopUnfinished(database, Date.now());
+
+  if (hasItems(database)) {
+    // A clearing that fails is tried again at the first access to the root.
+    void folders.clear().catch(() => undefined);
+  }
+
+  plugins.onChange(() => {
+    if (closed) {
+      return;
+    }
+
+    for (const entry of [...entries]) {
+      const sites = plugins.runnable(entry.plugin)?.sites;
+      const url = entry.transfer?.url;
+
+      if (sites === undefined || (url !== undefined && !sitesAllow(sites, new URL(url).hostname))) {
+        stop(entry, { kind: 'stopped', reason: 'plugin' });
+      }
+    }
+
+    pump();
+  });
+
+  function notify(part: DownloadsPart): void {
+    for (const listener of listeners) {
+      listener(part);
+    }
+  }
+
+  function progressed(): void {
+    progressTimer ??= setTimeout(() => {
+      progressTimer = undefined;
+      notify('transfers');
+    }, PROGRESS_INTERVAL);
+  }
+
+  /** Ends `entry` as `ending` tells, and takes it out of the queue. */
+  function ended(entry: Entry, ending: Ending): void {
+    endItem(database, entry.id, ending, Date.now());
+    entries.splice(entries.indexOf(entry), 1);
+    notify('queue');
+    notify('history');
+
+    if (entry.transfer) {
+      notify('transfers');
+    }
+  }
+
+  /** Ends `entry` as `ending` tells: at once while it waits for its turn, once its download stops while it runs. */
+  function stop(entry: Entry, ending: Ending): void {
+    if (entry.transfer) {
+      entry.transfer.controller.abort(ending);
+    } else {
+      ended(entry, ending);
+    }
+  }
+
+  /** Starts the items waiting for their turn, in their order, while fewer than three are downloading. */
+  function pump(): void {
+    let running = entries.filter((entry) => entry.transfer).length;
+
+    for (const entry of entries) {
+      if (running >= RUNNING) {
+        break;
+      }
+
+      if (!entry.transfer) {
+        start(entry);
+        running += 1;
+      }
+    }
+  }
+
+  function start(entry: Entry): void {
+    const transfer: Running = { controller: new AbortController(), received: 0, total: null };
+    const { signal } = transfer.controller;
+
+    entry.transfer = transfer;
+    notify('queue');
+    notify('transfers');
+
+    void download(entry, transfer)
+      .catch((error: unknown) => endingOf(error, signal))
+      .then((ending) => {
+        if (!closed) {
+          ended(entry, ending);
+          pump();
+        }
+      });
+  }
+
+  /**
+   * Downloads the stream of `entry` into its partial file and saves it, and resolves with how the item ended. A partial
+   * file that is not saved is discarded.
+   */
+  async function download(entry: Entry, transfer: Running): Promise<Ending> {
+    const { signal } = transfer.controller;
+    let partial: PartialFile;
+    let size: number;
+
+    try {
+      partial = await folders.open(entry.id);
+    } catch (error) {
+      return endingOf(error, signal);
+    }
+
+    try {
+      size = await stream(entry.plugin, { url: entry.stream.url, headers: entry.stream.headers }, signal, (head) => {
+        if (head.status < 200 || head.status >= 300) {
+          throw new StatusError(head.status, head.url);
+        }
+
+        transfer.url = head.url;
+        transfer.total = head.size;
+
+        return async (bytes) => {
+          await partial.append(bytes);
+          transfer.received += bytes.length;
+          progressed();
+        };
+      });
+    } catch (error) {
+      await partial.close();
+      await folders.discard(entry.id);
+
+      return endingOf(error, signal);
+    }
+
+    try {
+      await partial.close();
+
+      return { kind: 'finished', savedPath: await folders.save(entry.id, entry.folder, entry.path), size };
+    } catch (error) {
+      await folders.discard(entry.id);
+
+      return endingOf(error, signal);
+    }
+  }
+
+  /**
+   * Fetches the thumbnails waiting, in the order their items were queued, while fewer than two are being fetched. One
+   * whose plugin may no longer run when its turn comes is not fetched.
+   */
+  function pumpThumbnails(): void {
+    while (!closed && fetchingThumbnails < FETCHING_THUMBNAILS) {
+      const wanted = wantedThumbnails.shift();
+
+      if (!wanted) {
+        return;
+      }
+
+      if (plugins.runnable(wanted.plugin)) {
+        fetchingThumbnails += 1;
+        void keepThumbnail(wanted)
+          .catch(() => undefined)
+          .finally(() => {
+            fetchingThumbnails -= 1;
+            pumpThumbnails();
+          });
+      }
+    }
+  }
+
+  /**
+   * Fetches the thumbnail at `url` of the item `id` in the session of its plugin `plugin`, and keeps it. An item whose
+   * thumbnail cannot be had or kept stays without one, and so does one whose thumbnail comes once the queue is closed.
+   */
+  async function keepThumbnail({ id, plugin, url }: WantedThumbnail): Promise<void> {
+    const fetched = await image(plugin, url, thumbnailFetches.signal);
+
+    if (!fetched || closed) {
+      return;
+    }
+
+    await mkdir(thumbnails, { recursive: true });
+    await writeFile(join(thumbnails, String(id)), fetched.bytes);
+    setThumbnail(database, id, fetched.type);
+
+    const entry = entries.find((candidate) => candidate.id === id);
+
+    if (entry) {
+      entry.thumbnail = true;
+      notify('queue');
+    } else {
+      notify('history');
+    }
+  }
+
+  return {
+    enqueue(plugin, request) {
+      const [first] = request.streams;
+
+      if (first.kind === 'hls') {
+        throw createHostError({
+          code: 'internal',
+          message: 'ctx.downloads.enqueue was refused: HLS downloads are not available in this version of Wissel yet',
+        });
+      }
+
+      if (!sitesAllow(plugins.runnable(plugin)?.sites ?? [], new URL(first.url).hostname)) {
+        throw createHostError({
+          code: 'forbidden',
+          message: `ctx.downloads.enqueue was refused: ${first.url} is not on a site the plugin declares`,
+        });
+      }
+
+      if (entries.filter((entry) => entry.plugin === plugin).length >= MAX_QUEUED_DOWNLOADS) {
+        throw createHostError({
+          code: 'too-large',
+          message: `ctx.downloads.enqueue was refused: the queue holds at most ${MAX_QUEUED_DOWNLOADS} downloads of a plugin that are not over`,
+        });
+      }
+
+      const folder = folders.folderOf(plugin);
+      const id = insertItem(database, {
+        plugin,
+        key: request.key,
+        title: request.title,
+        streams: request.streams,
+        path: request.path,
+        folder,
+        queuedAt: Date.now(),
+      });
+
+      entries.push({
+        id,
+        plugin,
+        ...(request.title !== undefined && { title: request.title }),
+        stream: first,
+        path: request.path,
+        folder,
+        thumbnail: false,
+      });
+      notify('queue');
+
+      if (request.thumbnail !== undefined) {
+        wantedThumbnails.push({ id, plugin, url: request.thumbnail });
+        pumpThumbnails();
+      }
+
+      pump();
+    },
+    downloaded: (plugin, keys) => downloadedKeys(database, plugin, keys),
+    write: (plugin, path, content, signal) => folders.write(plugin, path, content, signal),
+    queue: () =>
+      entries.map(({ id, plugin, title, path, thumbnail, transfer }) => ({
+        id,
+        plugin,
+        ...(title !== undefined && { title }),
+        path,
+        thumbnail,
+        downloading: transfer !== undefined,
+      })),
+    transfers: () =>
+      entries.flatMap(({ id, transfer }) =>
+        transfer ? [{ id, received: transfer.received, total: transfer.total }] : []
+      ),
+    history(before, limit) {
+      const page = historyPage(database, before, limit);
+
+      return { items: page.items.map(historyItemOf), next: page.next };
+    },
+    onChange(listener) {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    cancel(id) {
+      const entry = entries.find((candidate) => candidate.id === id);
+
+      if (entry) {
+        stop(entry, { kind: 'cancelled' });
+      }
+    },
+    retry(id) {
+      const item = storedItem(database, id);
+
+      if (!item) {
+        throw new Error(`There is no download item ${id}`);
+      }
+
+      if (item.state.kind === 'finished') {
+        throw new Error(`The download item ${id} finished; only one that failed, was cancelled or stopped is retried`);
+      }
+
+      if (item.state.kind === 'queued') {
+        return 'queued';
+      }
+
+      if (!plugins.runnable(item.plugin)) {
+        return 'unavailable';
+      }
+
+      requeueItem(database, id, Date.now());
+      entries.push(entryOf(item));
+      notify('queue');
+      notify('history');
+      pump();
+
+      return 'queued';
+    },
+    file(id) {
+      const item = storedItem(database, id);
+
+      return item?.state.kind === 'finished' ? join(item.folder, item.state.savedPath) : undefined;
+    },
+    async thumbnail(id) {
+      const item = storedItem(database, id);
+
+      if (item?.thumbnail === undefined) {
+        return undefined;
+      }
+
+      return { bytes: await readFile(join(thumbnails, String(id))), type: item.thumbnail };
+    },
+    close() {
+      closed = true;
+      clearTimeout(progressTimer);
+      thumbnailFetches.abort();
+      stopUnfinished(database, Date.now());
+
+      for (const entry of entries) {
+        entry.transfer?.controller.abort({ kind: 'stopped', reason: 'quit' } satisfies Ending);
+      }
+    },
+  };
+}
+
+/** How an item whose download stopped with `error` ends: as its download was stopped, if it was, or as failed. */
+function endingOf(error: unknown, signal: AbortSignal): Ending {
+  if (signal.aborted) {
+    return signal.reason as Ending;
+  }
+
+  return { kind: 'failed', failure: failureOf(error) };
+}
+
+/** Why a download that stopped with `error` failed. */
+function failureOf(error: unknown): Failure {
+  if (error instanceof StatusError) {
+    return { kind: 'status', status: error.status, message: error.message };
+  }
+
+  if (isHostError(error) && error.code === 'forbidden') {
+    return { kind: 'forbidden', message: error.message };
+  }
+
+  if (isHostError(error) && error.code === 'network') {
+    return { kind: 'network', message: error.message };
+  }
+
+  const { code, message } = error as NodeJS.ErrnoException;
+
+  return { kind: 'file', message: String(message), ...(code !== undefined && { code }) };
+}
+
+/** The item `item`, which is to be queued again, as an entry of the queue. */
+function entryOf(item: StoredItem): Entry {
+  return {
+    id: item.id,
+    plugin: item.plugin,
+    ...(item.title !== undefined && { title: item.title }),
+    stream: item.streams[0],
+    path: item.path,
+    folder: item.folder,
+    thumbnail: item.thumbnail !== undefined,
+  };
+}
+
+function historyItemOf(item: StoredItem): HistoryItem {
+  return {
+    id: item.id,
+    plugin: item.plugin,
+    ...(item.title !== undefined && { title: item.title }),
+    path: item.path,
+    thumbnail: item.thumbnail !== undefined,
+    endedAt: item.endedAt as number,
+    ending: item.state as Ending,
+  };
+}

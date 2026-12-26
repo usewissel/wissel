@@ -12,7 +12,7 @@ const sdkStandsAlone = {
  * that its row does not name.
  */
 const mainModuleImports = {
-  downloads: [],
+  downloads: ['plugins', 'storage'],
   ipc: ['matching', 'picker', 'plugins', 'runtime', 'window'],
   matching: ['plugins'],
   picker: ['plugins', 'storage'],

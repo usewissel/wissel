@@ -1,5 +1,8 @@
 const MAX_SEGMENT_BYTES = 255;
 
+/** The most bytes a whole path holds, so that it fits, with the folder it is relative to, in a path the system takes. */
+const MAX_PATH_BYTES = 512;
+
 const FORBIDDEN_CHARACTER = /[\p{Cc}\p{Bidi_Control}<>:"\\|?*]/u;
 const WINDOWS_DEVICE_NAME = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/iu;
 
@@ -8,7 +11,8 @@ const encoder = new TextEncoder();
 /**
  * Returns why `path` is not a safe relative path, or `undefined` if it is one. A safe path is relative to a folder,
  * such as a plugin's download folder or the root of its archive: segments joined by `/`, each one a file or folder
- * name that every desktop system takes as it is, with no way to climb out of the folder or to hide a file in it.
+ * name that every desktop system takes as it is, with no way to climb out of the folder or to hide a file in it, and
+ * at most 512 bytes in UTF-8 in all.
  */
 export function relativePathProblem(path: string): string | undefined {
   if (path === '') {
@@ -25,6 +29,10 @@ export function relativePathProblem(path: string): string | undefined {
     if (problem) {
       return problem;
     }
+  }
+
+  if (byteLength(path) > MAX_PATH_BYTES) {
+    return `The path is longer than ${MAX_PATH_BYTES} bytes`;
   }
 
   return undefined;

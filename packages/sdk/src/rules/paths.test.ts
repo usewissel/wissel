@@ -20,6 +20,13 @@ describe('relativePathProblem', () => {
     expect(relativePathProblem('я'.repeat(127) + 'a')).toBeUndefined();
   });
 
+  it('accepts a path of exactly 512 bytes, and refuses one byte more', () => {
+    const path = `${'я'.repeat(127)}a/${'b'.repeat(200)}/${'c'.repeat(55)}`;
+
+    expect(relativePathProblem(path)).toBeUndefined();
+    expect(relativePathProblem(`${path}c`)).toBe('The path is longer than 512 bytes');
+  });
+
   it.each([
     ['', 'The path is empty'],
     ['/etc/passwd', 'The path is absolute'],
