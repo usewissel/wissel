@@ -1,6 +1,7 @@
 import * as z from 'zod';
 
 import { isWebLink, MAX_LINK_LENGTH } from './links';
+import { openPickerSchema, rememberedChoiceSchema } from './pickers';
 import { installedPluginSchema, reviewOutcomeSchema } from './plugins';
 import { runSchema } from './runs';
 
@@ -12,6 +13,10 @@ const pluginsSchema = z.array(installedPluginSchema);
 
 const runsSchema = z.array(runSchema);
 
+const pickersSchema = z.array(openPickerSchema);
+
+const rememberedSchema = z.array(rememberedChoiceSchema);
+
 /** The state of the main process that the interface mirrors, by slice, each with the revision of its last change. */
 const stateSnapshotSchema = z.object({
   app: z.object({ revision: revisionSchema, value: appInfoSchema }),
@@ -19,6 +24,10 @@ const stateSnapshotSchema = z.object({
   plugins: z.object({ revision: revisionSchema, value: pluginsSchema }),
   /** The last run of each plugin that has one, in the order they started. */
   runs: z.object({ revision: revisionSchema, value: runsSchema }),
+  /** The pickers open now, in the order the plugins asked for them. */
+  pickers: z.object({ revision: revisionSchema, value: pickersSchema }),
+  /** The answers the user asked the picker to remember, in the order they were first remembered. */
+  remembered: z.object({ revision: revisionSchema, value: rememberedSchema }),
 });
 
 /** A change to one slice of the mirrored state: the slice whole, with the revision of the change. */
@@ -26,6 +35,8 @@ const stateChangeSchema = z.discriminatedUnion('slice', [
   z.object({ slice: z.literal('app'), revision: revisionSchema, value: appInfoSchema }),
   z.object({ slice: z.literal('plugins'), revision: revisionSchema, value: pluginsSchema }),
   z.object({ slice: z.literal('runs'), revision: revisionSchema, value: runsSchema }),
+  z.object({ slice: z.literal('pickers'), revision: revisionSchema, value: pickersSchema }),
+  z.object({ slice: z.literal('remembered'), revision: revisionSchema, value: rememberedSchema }),
 ]);
 
 const pluginIdSchema = z.strictObject({ id: z.string() });
@@ -64,6 +75,19 @@ export const calls = {
   'runs:cancel': { args: pluginIdSchema, result: z.void() },
   /** Lets go of the plugin's last run, once it is over. */
   'runs:dismiss': { args: pluginIdSchema, result: z.void() },
+  /**
+   * Answers the open picker with the option the user chose, remembering it under the picker's question or forgetting
+   * what is remembered there, or closes the picker with `null`. A picker no longer open is let be.
+   */
+  'pickers:answer': {
+    args: z.strictObject({
+      token: z.string(),
+      answer: z.strictObject({ id: z.string(), remember: z.boolean() }).nullable(),
+    }),
+    result: z.void(),
+  },
+  /** Forgets the answer remembered for the plugin under the question. */
+  'pickers:forget': { args: z.strictObject({ id: z.string(), rememberAs: z.string() }), result: z.void() },
 } satisfies Record<string, { args: z.ZodType; result: z.ZodType }>;
 
 /** The events the main process sends to the interface: the schema of each event's payload. */

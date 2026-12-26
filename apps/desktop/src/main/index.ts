@@ -58,6 +58,7 @@ if (!app.requestSingleInstanceLock()) {
         openSandbox: createSandboxOpener((id) => plugins.runnable(id)?.files),
         handlers: {
           'http.request': (request, { plugin, signal }) => sessions.request(plugin, request, signal),
+          'ui.choose': (request, run) => picker.choose(request, run),
         },
       });
 
@@ -66,7 +67,7 @@ if (!app.requestSingleInstanceLock()) {
         reviewIcon: (token) => plugins.reviewIcon(token),
         thumbnail: (token, index) => picker.thumbnail(token, index),
       });
-      registerIpc(plugins, createMatching(plugins), runtime);
+      registerIpc(plugins, createMatching(plugins), runtime, picker);
       createHostWindow();
 
       app.on('second-instance', () => showHostWindow());
