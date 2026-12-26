@@ -1,0 +1,643 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { createHostError } from '@wissel/sdk';
+import type { DownloadRequest, Stream } from '@wissel/sdk';
+import { MAX_QUEUED_DOWNLOADS } from '@wissel/sdk/schemas';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { PluginFiles, Plugins } from '../plugins';
+import { openDatabase } from '../storage';
+
+import { createDownloads } from './downloads';
+import type { DownloadImage, Downloads, DownloadsOptions, DownloadsPart, StreamSink } from './downloads';
+import { insertItem } from './history';
+
+const PLUGIN = 'example.archive';
+
+const OTHER = 'example.gallery';
+
+const encoder = new TextEncoder();
+
+/** A request of a stream in a plugin's session, played by the test. */
+interface StreamCall {
+  plugin: string;
+  stream: Pick<Stream, 'url' | 'headers'>;
+  signal: AbortSignal;
+  /** Answers with `status` and a body of `size`, sends `pieces`, and ends the body unless told to keep it open. */
+  respond(answer?: { status?: number; size?: number | null; pieces?: string[]; end?: boolean }): Promise<void>;
+  /** Fails the request with `error`, as the session fails one. */
+  fail(error: Error): void;
+}
+
+let base: string;
+let database: DatabaseSync;
+let calls: StreamCall[];
+let sites: Map<string, readonly string[]>;
+let pluginListeners: (() => void)[];
+let images: Map<string, DownloadImage>;
+let imageRequests: { plugin: string; url: string }[];
+let marked: string[];
+let changes: DownloadsPart[];
+let created: Downloads | undefined;
+
+const plugins: Pick<Plugins, 'runnable' | 'onChange'> = {
+  runnable(id) {
+    const declared = sites.get(id);
+
+    return declared && { id, revision: 1, main: 'plugin.js', files: {} as PluginFiles, sites: declared };
+  },
+  onChange(listener) {
+    pluginListeners.push(listener);
+
+    return () => undefined;
+  },
+};
+
+beforeEach(async () => {
+  base = await mkdtemp(join(tmpdir(), 'wissel-queue-'));
+  database = openDatabase(':memory:');
+  calls = [];
+  sites = new Map([
+    [PLUGIN, ['archive.org']],
+    [OTHER, ['gallery.example']],
+  ]);
+  pluginListeners = [];
+  images = new Map();
+  imageRequests = [];
+  marked = [];
+  changes = [];
+});
+
+afterEach(async () => {
+  created?.close();
+  created = undefined;
+  database.close();
+  await rm(base, { recursive: true, force: true });
+});
+
+/** Requests a stream as the session does, recording each request in `into` for the test to play. */
+function streamInto(into: StreamCall[]): DownloadsOptions['stream'] {
+  return (plugin, requested, signal, receive) =>
+    new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('The request was cancelled', 'AbortError')), {
+        once: true,
+      });
+      into.push({
+        plugin,
+        stream: requested,
+        signal,
+        async respond({ status = 200, size = null, pieces = [], end = true } = {}) {
+          let sink: StreamSink;
+          let received = 0;
+
+          try {
+            sink = receive({ url: requested.url, status, size });
+          } catch (error) {
+            reject(error as Error);
+            return;
+          }
+
+          for (const piece of pieces) {
+            await sink(encoder.encode(piece));
+            received += piece.length;
+          }
+
+          if (end) {
+            resolve(received);
+          }
+        },
+        fail: reject,
+      });
+    });
+}
+
+/** The queue, recording what it does in the records of the test that creates it. */
+function create(): Downloads {
+  const [markedHere, callsHere, imageRequestsHere] = [marked, calls, imageRequests];
+  const downloads = createDownloads({
+    database,
+    plugins,
+    root: join(base, 'Wissel'),
+    mark(file) {
+      markedHere.push(file);
+
+      return Promise.resolve();
+    },
+    thumbnails: join(base, 'thumbnails'),
+    stream: streamInto(callsHere),
+    image(plugin, url) {
+      imageRequestsHere.push({ plugin, url });
+
+      return Promise.resolve(images.get(url));
+    },
+  });
+
+  downloads.onChange((part) => changes.push(part));
+  created = downloads;
+
+  return downloads;
+}
+
+/** The request of a file `name` from the plugin's site, saved under the same name, with `fields` over it. */
+function file(name: string, fields: Partial<DownloadRequest> = {}): DownloadRequest {
+  return { streams: [{ url: `https://archive.org/${name}` }], path: name, ...fields };
+}
+
+/** Changes the plugins as `change` does, and tells the listeners of the plugins. */
+function changePlugins(change: () => void): void {
+  change();
+
+  for (const listener of pluginListeners) {
+    listener();
+  }
+}
+
+/** The error `queue` throws. */
+function refusal(queue: () => void): unknown {
+  try {
+    queue();
+  } catch (error) {
+    return error;
+  }
+
+  throw new Error('Nothing was thrown');
+}
+
+/** The names in the folder of the files not saved yet. */
+function partialNames(): Promise<string[]> {
+  return readdir(join(base, 'Wissel', '.partial'));
+}
+
+/** The request of the stream of `url`, once it is made. */
+function callFor(url: string): Promise<StreamCall> {
+  return vi.waitFor(() => {
+    const call = calls.find((candidate) => candidate.stream.url === url);
+
+    if (!call) {
+      throw new Error(`No request of ${url} yet`);
+    }
+
+    return call;
+  });
+}
+
+/** Waits until the queue is empty and gives the endings of the history, the last to end first. */
+async function historyOnceDone(downloads: Downloads) {
+  await vi.waitFor(() => expect(downloads.queue()).toEqual([]));
+
+  return downloads.history(null, 100).items.map(({ path, ending }) => ({ path, ending }));
+}
+
+describe('createDownloads', () => {
+  describe('queueing', () => {
+    it("queues a download, downloads it in its plugin's session, and saves it at its path", async () => {
+      const downloads = create();
+
+      downloads.enqueue(
+        PLUGIN,
+        file('Films/film.mp4', {
+          streams: [{ url: 'https://archive.org/film.mp4', headers: { Referer: 'https://archive.org/' } }],
+          key: 'film',
+          title: 'A film',
+        })
+      );
+
+      expect(downloads.queue()).toEqual([
+        { id: 1, plugin: PLUGIN, title: 'A film', path: 'Films/film.mp4', thumbnail: false, downloading: true },
+      ]);
+
+      const call = await callFor('https://archive.org/film.mp4');
+
+      expect(call).toMatchObject({
+        plugin: PLUGIN,
+        stream: { url: 'https://archive.org/film.mp4', headers: { Referer: 'https://archive.org/' } },
+      });
+      expect(marked).toEqual([join(base, 'Wissel', '.partial', '1')]);
+
+      await call.respond({ size: 4, pieces: ['fi', 'lm'] });
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: 'Films/film.mp4', ending: { kind: 'finished', savedPath: 'Films/film.mp4', size: 4 } },
+      ]);
+      expect(downloads.history(null, 1).items).toEqual([
+        expect.objectContaining({
+          id: 1,
+          plugin: PLUGIN,
+          title: 'A film',
+          thumbnail: false,
+          endedAt: expect.any(Number),
+        }),
+      ]);
+      expect(downloads.file(1)).toBe(join(base, 'Wissel', PLUGIN, 'Films', 'film.mp4'));
+      expect(await readFile(join(base, 'Wissel', PLUGIN, 'Films', 'film.mp4'), 'utf8')).toBe('film');
+      expect(await partialNames()).toEqual([]);
+      expect(downloads.downloaded(PLUGIN, ['other', 'film'])).toEqual(['film']);
+      expect(downloads.downloaded(OTHER, ['film'])).toEqual([]);
+      expect(changes).toContain('history');
+    });
+
+    it('downloads three items at a time, in the order they were queued', async () => {
+      const downloads = create();
+
+      for (const name of ['a', 'b', 'c', 'd']) {
+        downloads.enqueue(PLUGIN, file(name));
+      }
+
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+
+      expect(downloads.queue().map((item) => item.downloading)).toEqual([true, true, true, false]);
+      expect(calls.map((call) => call.stream.url).sort()).toEqual([
+        'https://archive.org/a',
+        'https://archive.org/b',
+        'https://archive.org/c',
+      ]);
+
+      await (await callFor('https://archive.org/b')).respond();
+
+      await callFor('https://archive.org/d');
+    });
+
+    it('refuses an HLS stream as not available yet', () => {
+      expect(
+        refusal(() =>
+          create().enqueue(PLUGIN, file('index.m3u8', { streams: [{ url: 'https://archive.org/x', kind: 'hls' }] }))
+        )
+      ).toMatchObject({
+        name: 'HostError',
+        code: 'internal',
+        message: 'ctx.downloads.enqueue was refused: HLS downloads are not available in this version of Wissel yet',
+      });
+    });
+
+    it("refuses a stream outside the plugin's sites as forbidden", () => {
+      expect(
+        refusal(() => create().enqueue(PLUGIN, file('x', { streams: [{ url: 'https://example.com/x' }] })))
+      ).toMatchObject({
+        name: 'HostError',
+        code: 'forbidden',
+        message: 'ctx.downloads.enqueue was refused: https://example.com/x is not on a site the plugin declares',
+      });
+    });
+
+    it('refuses a download past the most the queue holds of a plugin, and takes those of another', async () => {
+      const downloads = create();
+
+      for (let index = 0; index < MAX_QUEUED_DOWNLOADS; index++) {
+        downloads.enqueue(PLUGIN, file(`${index}`));
+      }
+
+      expect(refusal(() => downloads.enqueue(PLUGIN, file('one more')))).toMatchObject({
+        name: 'HostError',
+        code: 'too-large',
+      });
+
+      downloads.enqueue(OTHER, { streams: [{ url: 'https://gallery.example/x' }], path: 'x' });
+
+      expect(downloads.queue()).toHaveLength(MAX_QUEUED_DOWNLOADS + 1);
+
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+    });
+  });
+
+  describe('how an item ends', () => {
+    it('fails an item whose site answers with a status it does not take, and discards its partial file', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('film.mp4'));
+      await (await callFor('https://archive.org/film.mp4')).respond({ status: 404 });
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'film.mp4',
+          ending: {
+            kind: 'failed',
+            failure: {
+              kind: 'status',
+              status: 404,
+              message: 'https://archive.org/film.mp4 answered with the status 404',
+            },
+          },
+        },
+      ]);
+      expect(await partialNames()).toEqual([]);
+    });
+
+    it.each(['forbidden', 'network'] as const)(
+      'fails an item whose request the session tells as %s, with its message',
+      async (code) => {
+        const downloads = create();
+        const message = `A download failed: what the session tells as ${code}`;
+
+        downloads.enqueue(PLUGIN, file('film.mp4'));
+        (await callFor('https://archive.org/film.mp4')).fail(createHostError({ code, message }));
+
+        expect(await historyOnceDone(downloads)).toEqual([
+          { path: 'film.mp4', ending: { kind: 'failed', failure: { kind: code, message } } },
+        ]);
+        expect(await partialNames()).toEqual([]);
+      }
+    );
+
+    it('fails an item it cannot save, and discards its partial file', async () => {
+      const downloads = create();
+
+      await mkdir(join(base, 'Wissel', PLUGIN), { recursive: true });
+      await writeFile(join(base, 'Wissel', PLUGIN, 'Films'), 'a file');
+      downloads.enqueue(PLUGIN, file('Films/film.mp4'));
+      await (await callFor('https://archive.org/Films/film.mp4')).respond({ pieces: ['film'] });
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'Films/film.mp4',
+          ending: {
+            kind: 'failed',
+            failure: { kind: 'file', message: 'The path Films/film.mp4 leads through Films, which is not a folder' },
+          },
+        },
+      ]);
+      expect(await partialNames()).toEqual([]);
+    });
+
+    it("fails an item whose partial file cannot be made, with the system's code", async () => {
+      const downloads = create();
+
+      await writeFile(join(base, 'Wissel'), 'a file where the root should be');
+      downloads.enqueue(PLUGIN, file('film.mp4'));
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'film.mp4',
+          ending: { kind: 'failed', failure: { kind: 'file', message: expect.any(String), code: expect.any(String) } },
+        },
+      ]);
+      expect(calls).toEqual([]);
+    });
+
+    it('cancels an item waiting for its turn at once, before any request of it', async () => {
+      const downloads = create();
+
+      for (const name of ['a', 'b', 'c', 'd']) {
+        downloads.enqueue(PLUGIN, file(name));
+      }
+
+      downloads.cancel(4);
+
+      expect(downloads.queue().map((item) => item.id)).toEqual([1, 2, 3]);
+      expect(downloads.history(null, 10).items).toEqual([
+        expect.objectContaining({ id: 4, ending: { kind: 'cancelled' } }),
+      ]);
+
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+      await Promise.all(calls.map((call) => call.respond()));
+      await historyOnceDone(downloads);
+
+      expect(calls).toHaveLength(3);
+    });
+
+    it('cancels a download, stopping its request, discarding its partial file, and starting the next', async () => {
+      const downloads = create();
+
+      for (const name of ['a', 'b', 'c', 'd']) {
+        downloads.enqueue(PLUGIN, file(name));
+      }
+
+      const call = await callFor('https://archive.org/a');
+
+      await call.respond({ pieces: ['half'], end: false });
+      downloads.cancel(1);
+
+      expect(call.signal.aborted).toBe(true);
+
+      await callFor('https://archive.org/d');
+
+      expect(downloads.history(null, 10).items).toEqual([
+        expect.objectContaining({ id: 1, ending: { kind: 'cancelled' } }),
+      ]);
+      expect(await partialNames()).not.toContain('1');
+    });
+
+    it('lets be a cancel of an item no longer in the queue', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('a'));
+      await (await callFor('https://archive.org/a')).respond();
+      await historyOnceDone(downloads);
+
+      downloads.cancel(1);
+      downloads.cancel(7);
+
+      expect(downloads.history(null, 10).items).toEqual([
+        expect.objectContaining({ id: 1, ending: expect.objectContaining({ kind: 'finished' }) }),
+      ]);
+    });
+  });
+
+  describe("an item's plugin", () => {
+    it('stops the items of a plugin that may no longer run, and keeps those of another', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('a'));
+      downloads.enqueue(OTHER, { streams: [{ url: 'https://gallery.example/b' }], path: 'b' });
+      downloads.enqueue(PLUGIN, file('c'));
+      downloads.enqueue(PLUGIN, file('d'));
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+
+      changePlugins(() => sites.delete(PLUGIN));
+
+      await vi.waitFor(() => expect(downloads.queue().map((item) => item.id)).toEqual([2]));
+
+      expect((await callFor('https://archive.org/a')).signal.aborted).toBe(true);
+      expect((await callFor('https://gallery.example/b')).signal.aborted).toBe(false);
+      expect((await callFor('https://archive.org/c')).signal.aborted).toBe(true);
+      expect(
+        downloads
+          .history(null, 10)
+          .items.map(({ id, ending }) => ({ id, ending }))
+          .sort((left, right) => left.id - right.id)
+      ).toEqual([
+        { id: 1, ending: { kind: 'stopped', reason: 'plugin' } },
+        { id: 3, ending: { kind: 'stopped', reason: 'plugin' } },
+        { id: 4, ending: { kind: 'stopped', reason: 'plugin' } },
+      ]);
+      expect(calls).toHaveLength(3);
+    });
+
+    it('keeps downloading when its plugin is read again or updated with the same sites', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('a'));
+
+      const call = await callFor('https://archive.org/a');
+
+      await call.respond({ pieces: ['half'], end: false });
+      changePlugins(() => undefined);
+
+      expect(call.signal.aborted).toBe(false);
+      expect(downloads.queue()).toHaveLength(1);
+    });
+
+    it("stops a download once its plugin's sites no longer take the address it downloads from", async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('a'));
+
+      const call = await callFor('https://archive.org/a');
+
+      await call.respond({ pieces: ['half'], end: false });
+      changePlugins(() => sites.set(PLUGIN, ['gallery.example']));
+
+      expect(call.signal.aborted).toBe(true);
+      expect(await historyOnceDone(downloads)).toEqual([{ path: 'a', ending: { kind: 'stopped', reason: 'plugin' } }]);
+    });
+
+    it('retries an item from the start, at the end of the queue, once its plugin may run again', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('a'));
+      await (await callFor('https://archive.org/a')).respond({ status: 500 });
+      await historyOnceDone(downloads);
+
+      changePlugins(() => sites.delete(PLUGIN));
+
+      expect(downloads.retry(1)).toBe('unavailable');
+
+      changePlugins(() => sites.set(PLUGIN, ['archive.org']));
+
+      expect(downloads.retry(1)).toBe('queued');
+      expect(downloads.retry(1)).toBe('queued');
+      expect(downloads.queue()).toEqual([expect.objectContaining({ id: 1, downloading: true })]);
+      expect(downloads.history(null, 10).items).toEqual([]);
+
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      await calls[1].respond({ pieces: ['again'] });
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: 'a', ending: { kind: 'finished', savedPath: 'a', size: 5 } },
+      ]);
+    });
+
+    it('refuses to retry an item that finished, or no item', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('a'));
+      await (await callFor('https://archive.org/a')).respond();
+      await historyOnceDone(downloads);
+
+      expect(() => downloads.retry(1)).toThrow('The download item 1 finished');
+      expect(() => downloads.retry(2)).toThrow('There is no download item 2');
+    });
+  });
+
+  describe('when the app starts', () => {
+    it('stops the items an earlier run left not over as quit, and deletes the partial files it left', async () => {
+      const item = {
+        plugin: PLUGIN,
+        streams: [{ url: 'https://archive.org/a' }],
+        folder: join(base, 'Wissel', PLUGIN),
+      };
+
+      insertItem(database, { ...item, path: 'a', queuedAt: 1 });
+      insertItem(database, { ...item, path: 'b', queuedAt: 2 });
+      await mkdir(join(base, 'Wissel', '.partial'), { recursive: true });
+      await writeFile(join(base, 'Wissel', '.partial', '1'), 'left by the run before');
+
+      const downloads = create();
+
+      expect(downloads.queue()).toEqual([]);
+      expect(downloads.history(null, 10).items.map(({ ending }) => ending)).toEqual([
+        { kind: 'stopped', reason: 'quit' },
+        { kind: 'stopped', reason: 'quit' },
+      ]);
+
+      await vi.waitFor(() => expect(stat(join(base, 'Wissel', '.partial'))).rejects.toMatchObject({ code: 'ENOENT' }));
+    });
+
+    it('stops every item not over yet as the app quits, and every download with it', async () => {
+      const downloads = create();
+
+      for (const name of ['a', 'b', 'c', 'd']) {
+        downloads.enqueue(PLUGIN, file(name));
+      }
+
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+
+      downloads.close();
+
+      expect(calls.map((call) => call.signal.aborted)).toEqual([true, true, true]);
+      expect(downloads.history(null, 10).items.map(({ ending }) => ending)).toEqual(
+        Array(4).fill({ kind: 'stopped', reason: 'quit' })
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(calls).toHaveLength(3);
+    });
+
+    it('touches no folder while it keeps no item', async () => {
+      create();
+
+      await expect(stat(join(base, 'Wissel'))).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+  });
+
+  describe('progress', () => {
+    it('tells how far the items downloading have got, at most every 100 ms', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('a'));
+      downloads.enqueue(PLUGIN, file('b'));
+
+      const call = await callFor('https://archive.org/a');
+
+      await callFor('https://archive.org/b');
+      changes = [];
+      await call.respond({ size: 10, pieces: ['abc', 'def'], end: false });
+
+      expect(downloads.transfers()).toEqual([
+        { id: 1, received: 6, total: 10 },
+        { id: 2, received: 0, total: null },
+      ]);
+      expect(changes).toEqual([]);
+
+      await vi.waitFor(() => expect(changes).toEqual(['transfers']));
+    });
+  });
+
+  describe('thumbnails', () => {
+    it("fetches the thumbnail of an item when it is queued, in its plugin's session, and keeps it", async () => {
+      const downloads = create();
+      const thumbnail: DownloadImage = { bytes: encoder.encode('a PNG'), type: 'image/png' };
+
+      images.set('https://archive.org/thumbnail.png', thumbnail);
+      downloads.enqueue(PLUGIN, file('a', { thumbnail: 'https://archive.org/thumbnail.png' }));
+
+      expect(imageRequests).toEqual([{ plugin: PLUGIN, url: 'https://archive.org/thumbnail.png' }]);
+
+      await vi.waitFor(() => expect(downloads.queue()).toEqual([expect.objectContaining({ thumbnail: true })]));
+
+      expect(await downloads.thumbnail(1)).toEqual({ bytes: Buffer.from('a PNG'), type: 'image/png' });
+    });
+
+    it('leaves an item without a thumbnail that cannot be had', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('a', { thumbnail: 'https://archive.org/missing.png' }));
+
+      await vi.waitFor(() => expect(imageRequests).toHaveLength(1));
+
+      expect(downloads.queue()).toEqual([expect.objectContaining({ thumbnail: false })]);
+      expect(await downloads.thumbnail(1)).toBeUndefined();
+    });
+  });
+
+  it("writes a plugin's text file in its download folder, marked", async () => {
+    const downloads = create();
+
+    await downloads.write(PLUGIN, 'film.json', '{}', new AbortController().signal);
+
+    expect(await readFile(join(base, 'Wissel', PLUGIN, 'film.json'), 'utf8')).toBe('{}');
+    expect(marked).toEqual([expect.stringMatching(/\.partial\/write-/)]);
+  });
+});
