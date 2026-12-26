@@ -3,11 +3,19 @@ import { app, dialog, protocol } from 'electron';
 
 import { registerIpc } from './ipc';
 import { createMatching } from './matching';
+import { createPicker } from './picker';
 import { loadPlugins } from './plugins';
 import { createRuntime, createSandboxOpener, sandboxScheme } from './runtime';
 import { createPluginSessions } from './sessions';
 import { openDatabase } from './storage';
-import { createHostWindow, guardWebContents, hostScheme, setUpHostSession, showHostWindow } from './window';
+import {
+  createHostWindow,
+  guardWebContents,
+  hostScheme,
+  requestAttention,
+  setUpHostSession,
+  showHostWindow,
+} from './window';
 
 if (!app.isPackaged) {
   app.setPath('userData', join(app.getPath('appData'), 'Wissel Dev'));
@@ -39,6 +47,12 @@ if (!app.requestSingleInstanceLock()) {
       });
 
       const sessions = await createPluginSessions({ plugins, languages: app.getPreferredSystemLanguages() });
+      const picker = createPicker({
+        database,
+        plugins,
+        image: (plugin, url, signal) => sessions.image(plugin, url, signal),
+        attention: requestAttention,
+      });
       const runtime = createRuntime({
         plugins,
         openSandbox: createSandboxOpener((id) => plugins.runnable(id)?.files),
@@ -47,7 +61,11 @@ if (!app.requestSingleInstanceLock()) {
         },
       });
 
-      setUpHostSession(plugins);
+      setUpHostSession({
+        icon: (id) => plugins.icon(id),
+        reviewIcon: (token) => plugins.reviewIcon(token),
+        thumbnail: (token, index) => picker.thumbnail(token, index),
+      });
       registerIpc(plugins, createMatching(plugins), runtime);
       createHostWindow();
 

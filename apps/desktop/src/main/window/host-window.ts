@@ -55,3 +55,11 @@ export function isHostFrame(frame: WebFrameMain | null): boolean {
 export function hostWebContents(): WebContents | undefined {
   return currentWindow?.webContents;
 }
+
+/**
+ * Draws the user's attention to the app without taking the focus: on macOS the Dock icon bounces once, unless the app
+ * is the active one.
+ */
+export function requestAttention(): void {
+  app.dock?.bounce('informational');
+}

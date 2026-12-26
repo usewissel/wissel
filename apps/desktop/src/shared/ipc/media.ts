@@ -13,3 +13,8 @@ export function pluginIconUrl(id: string, revision: number): string {
 export function reviewIconUrl(token: string): string {
   return `${MEDIA_ORIGIN}/reviews/${token}/icon`;
 }
+
+/** The address of the thumbnail of the option at `index` of the open picker `token`. */
+export function pickerThumbnailUrl(token: string, index: number): string {
+  return `${MEDIA_ORIGIN}/pickers/${token}/${index}`;
+}
