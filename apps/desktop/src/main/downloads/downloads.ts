@@ -23,6 +23,7 @@ import {
   storedItem,
 } from './history';
 import type { Ending, Failure, HistoryCursor, StoredItem, ThumbnailType } from './history';
+import { StatusError } from './status';
 
 /** How many items download at once, in the whole app. */
 const RUNNING = 3;
@@ -190,16 +191,6 @@ interface Running {
   total: number | null;
   streams?: { done: number; count: number };
   assembly?: { fraction: number | null };
-}
-
-/** The refusal of a response whose status the download does not take. */
-class StatusError extends Error {
-  constructor(
-    readonly status: number,
-    url: string
-  ) {
-    super(`${url} answered with the status ${status}`);
-  }
 }
 
 /**

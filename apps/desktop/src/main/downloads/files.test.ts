@@ -257,6 +257,18 @@ describe('createDownloadFolders', () => {
       expect(await namesIn(join(root, '.partial'))).toEqual([]);
     });
 
+    it('cuts a stream file, and writes what comes next at its new end', async () => {
+      const folder = await folders.openFolder(1);
+      const partial = await folders.create(join(folder, '0'));
+
+      await partial.append(encoder.encode('segment one|half of two'));
+      await partial.truncate('segment one|'.length);
+      await partial.append(encoder.encode('two'));
+      await partial.close();
+
+      expect(await readFile(join(folder, '0'), 'utf8')).toBe('segment one|two');
+    });
+
     it('refuses a stream file that is there already', async () => {
       const folder = await downloadedStreams(1, 'video');
 
