@@ -15,6 +15,8 @@ const encoder = new TextEncoder();
 export interface PartialFile {
   /** Writes `bytes` at the end of the file. */
   append(bytes: Uint8Array): Promise<void>;
+  /** Cuts the file to its first `length` bytes, where what is written next goes. */
+  truncate(length: number): Promise<void>;
   /** Closes the file, which stays where it is. */
   close(): Promise<void>;
 }
@@ -147,7 +149,7 @@ export function createDownloadFolders({ root, mark }: DownloadFoldersOptions): D
       await makePartials();
 
       const file = partialOf(id);
-      const handle = await openFile(file, 'wx');
+      const handle = await openFile(file, 'ax');
 
       try {
         await mark(file);
@@ -168,7 +170,7 @@ export function createDownloadFolders({ root, mark }: DownloadFoldersOptions): D
 
       return folder;
     },
-    create: async (file) => partialFile(await openFile(file, 'wx')),
+    create: async (file) => partialFile(await openFile(file, 'ax')),
     save: (id, folder, path) => place(partialOf(id), id, folder, path),
     async saveResult(id, file, folder, path) {
       await mark(file);
@@ -196,9 +198,13 @@ export function createDownloadFolders({ root, mark }: DownloadFoldersOptions): D
   };
 }
 
-/** A partial file written through `handle`. */
+/** A partial file written through `handle`, opened to append, so that what is written after a cut goes at its end. */
 function partialFile(handle: FileHandle): PartialFile {
-  return { append: (bytes) => handle.appendFile(bytes), close: () => handle.close() };
+  return {
+    append: (bytes) => handle.appendFile(bytes),
+    truncate: (length) => handle.truncate(length),
+    close: () => handle.close(),
+  };
 }
 
 /** The folders of `path`, a relative path of segments joined by `/`, and the name at its end. */

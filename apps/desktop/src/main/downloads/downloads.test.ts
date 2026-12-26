@@ -337,18 +337,6 @@ describe('createDownloads', () => {
       await callFor('https://archive.org/d');
     });
 
-    it('refuses an HLS stream as not available yet', () => {
-      expect(
-        refusal(() =>
-          create().enqueue(PLUGIN, file('index.m3u8', { streams: [{ url: 'https://archive.org/x', kind: 'hls' }] }))
-        )
-      ).toMatchObject({
-        name: 'HostError',
-        code: 'internal',
-        message: 'ctx.downloads.enqueue was refused: HLS downloads are not available in this version of Wissel yet',
-      });
-    });
-
     it("refuses a stream outside the plugin's sites as forbidden", () => {
       expect(
         refusal(() => create().enqueue(PLUGIN, file('x', { streams: [{ url: 'https://example.com/x' }] })))
@@ -915,6 +903,214 @@ describe('createDownloads', () => {
       expect(await historyOnceDone(downloads)).toEqual([
         { path: 'Films/film.mkv', ending: { kind: 'finished', savedPath: 'Films/film.mkv', size: 6 } },
       ]);
+    });
+  });
+
+  describe('HLS streams', () => {
+    /** A media playlist of a segment of 6 seconds and one of 4, at the address of the playlist. */
+    const PLAYLIST = '#EXTM3U\n#EXTINF:6,\n0.ts\n#EXTINF:4,\n1.ts\n#EXT-X-ENDLIST\n';
+
+    /** A request of the HLS stream at `url`, put together at `path`. */
+    function hls(url = 'https://archive.org/film/index.m3u8', path = 'film.mp4'): DownloadRequest {
+      return { streams: [{ url, kind: 'hls', headers: { Referer: 'https://archive.org/' } }], path };
+    }
+
+    it('reads its playlist, joins its segments into its file one after another, and puts it together', async () => {
+      const downloads = create();
+      const folder = join(base, 'Wissel', '.partial', '1');
+
+      downloads.enqueue(PLUGIN, hls());
+      await (await callFor('https://archive.org/film/index.m3u8')).respond({ pieces: [PLAYLIST] });
+
+      const first = await callFor('https://archive.org/film/0.ts');
+
+      expect(first.stream).toEqual({
+        url: 'https://archive.org/film/0.ts',
+        headers: { Referer: 'https://archive.org/' },
+      });
+      expect(calls).toHaveLength(2);
+
+      await first.respond({ pieces: ['zero|'] });
+      await (await callFor('https://archive.org/film/1.ts')).respond({ pieces: ['one'] });
+
+      const assembly = await assemblyOnce();
+
+      expect(assembly.assembly).toEqual({
+        inputs: [join(folder, '0')],
+        output: join(folder, 'result'),
+        container: '.mp4',
+        duration: 10,
+      });
+      expect(await readFile(join(folder, '0'), 'utf8')).toBe('zero|one');
+
+      await assembly.finish('a film');
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: 'film.mp4', ending: { kind: 'finished', savedPath: 'film.mp4', size: 6 } },
+      ]);
+    });
+
+    it('tells how many of its segments are done, and the bytes they hold', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, hls());
+      await (await callFor('https://archive.org/film/index.m3u8')).respond({ pieces: [PLAYLIST] });
+
+      const first = await callFor('https://archive.org/film/0.ts');
+
+      expect(downloads.transfers()).toEqual([{ id: 1, received: 0, total: null, segments: { done: 0, count: 2 } }]);
+
+      await first.respond({ pieces: ['zero|'] });
+      await callFor('https://archive.org/film/1.ts');
+
+      expect(downloads.transfers()).toEqual([{ id: 1, received: 5, total: null, segments: { done: 1, count: 2 } }]);
+    });
+
+    it('reads the playlists of every HLS stream of an item before a segment of any', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, {
+        streams: [
+          { url: 'https://archive.org/film/video.m3u8', kind: 'hls' },
+          { url: 'https://archive.org/film/audio.m3u8', kind: 'hls' },
+        ],
+        path: 'film.mkv',
+      });
+      await (
+        await callFor('https://archive.org/film/video.m3u8')
+      ).respond({
+        pieces: ['#EXTM3U\n#EXTINF:6,\nv0.ts\n#EXT-X-ENDLIST\n'],
+      });
+      await (
+        await callFor('https://archive.org/film/audio.m3u8')
+      ).respond({
+        pieces: ['#EXTM3U\n#EXTINF:6.5,\na0.aac\n#EXT-X-ENDLIST\n'],
+      });
+      await (await callFor('https://archive.org/film/v0.ts')).respond({ pieces: ['video'] });
+      await (await callFor('https://archive.org/film/a0.aac')).respond({ pieces: ['audio'] });
+
+      expect(calls.map((call) => call.stream.url)).toEqual([
+        'https://archive.org/film/video.m3u8',
+        'https://archive.org/film/audio.m3u8',
+        'https://archive.org/film/v0.ts',
+        'https://archive.org/film/a0.aac',
+      ]);
+      expect((await assemblyOnce()).assembly).toMatchObject({ container: '.mkv', duration: 6.5 });
+    });
+
+    it('fails an item whose playlist the host does not download, and requests nothing more', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, hls());
+      await (
+        await callFor('https://archive.org/film/index.m3u8')
+      ).respond({
+        pieces: ['#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n'],
+      });
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'film.mp4',
+          ending: {
+            kind: 'failed',
+            failure: {
+              kind: 'playlist',
+              reason: 'master',
+              message: expect.stringMatching(/^https:\/\/archive\.org\/film\/index\.m3u8 is a master playlist/),
+            },
+          },
+        },
+      ]);
+      expect(calls).toHaveLength(1);
+      expect(assemblies).toEqual([]);
+    });
+
+    it("refuses an item whose playlist names an address outside its plugin's sites, before a segment", async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, hls());
+      await (
+        await callFor('https://archive.org/film/index.m3u8')
+      ).respond({
+        pieces: ['#EXTM3U\n#EXTINF:6,\n0.ts\n#EXTINF:6,\nhttps://example.com/1.ts\n#EXT-X-ENDLIST\n'],
+      });
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'film.mp4',
+          ending: {
+            kind: 'failed',
+            failure: {
+              kind: 'forbidden',
+              message: 'A download was refused: https://example.com/1.ts is not on a site the plugin declares',
+            },
+          },
+        },
+      ]);
+      expect(calls).toHaveLength(1);
+    });
+
+    it('fails an item whose playlist answers with a status it does not take', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, hls());
+      await (await callFor('https://archive.org/film/index.m3u8')).respond({ status: 404 });
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'film.mp4',
+          ending: {
+            kind: 'failed',
+            failure: {
+              kind: 'status',
+              status: 404,
+              message: 'https://archive.org/film/index.m3u8 answered with the status 404',
+            },
+          },
+        },
+      ]);
+    });
+
+    it("stops an item once its plugin's sites no longer take a segment it is still to request", async () => {
+      sites.set(PLUGIN, ['archive.org', 'cdn.archive.org']);
+
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, hls());
+      await (
+        await callFor('https://archive.org/film/index.m3u8')
+      ).respond({
+        pieces: ['#EXTM3U\n#EXTINF:6,\n0.ts\n#EXTINF:6,\nhttps://cdn.archive.org/1.ts\n#EXT-X-ENDLIST\n'],
+      });
+
+      const first = await callFor('https://archive.org/film/0.ts');
+
+      changePlugins(() => sites.set(PLUGIN, ['archive.org']));
+
+      expect(first.signal.aborted).toBe(true);
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: 'film.mp4', ending: { kind: 'stopped', reason: 'plugin' } },
+      ]);
+    });
+
+    it("goes on once its plugin's sites no longer take the segments it is done with", async () => {
+      sites.set(PLUGIN, ['archive.org', 'cdn.archive.org']);
+
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, hls());
+      await (
+        await callFor('https://archive.org/film/index.m3u8')
+      ).respond({
+        pieces: ['#EXTM3U\n#EXTINF:6,\nhttps://cdn.archive.org/0.ts\n#EXTINF:6,\n1.ts\n#EXT-X-ENDLIST\n'],
+      });
+      await (await callFor('https://cdn.archive.org/0.ts')).respond({ pieces: ['zero|'] });
+
+      const second = await callFor('https://archive.org/film/1.ts');
+
+      changePlugins(() => sites.set(PLUGIN, ['archive.org']));
+
+      expect(second.signal.aborted).toBe(false);
     });
   });
 

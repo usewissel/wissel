@@ -23,6 +23,11 @@ import {
   storedItem,
 } from './history';
 import type { Ending, Failure, HistoryCursor, StoredItem, ThumbnailType } from './history';
+import { fetchPlaylist, fetchSegments, playlistAddresses } from './hls';
+import type { HlsFetch } from './hls';
+import { PlaylistError } from './playlist';
+import type { MediaPlaylist } from './playlist';
+import { StatusError } from './status';
 
 /** How many items download at once, in the whole app. */
 const RUNNING = 3;
@@ -63,14 +68,15 @@ export interface QueuedItem {
 
 /**
  * How far an item that is downloading has got: the bytes its stream received, of those its response told, if it told;
- * for an item of several streams, how many of them are downloaded, of how many; and once its streams are put
- * together, the share of the result written, if it is known.
+ * for an item of several streams, how many of them are downloaded, of how many; for an HLS stream, how many of its
+ * segments are, of how many; and once its streams are put together, the share of the result written, if it is known.
  */
 export interface Transfer {
   id: number;
   received: number;
   total: number | null;
   streams?: { done: number; count: number };
+  segments?: { done: number; count: number };
   assembly?: { fraction: number | null };
 }
 
@@ -99,8 +105,8 @@ export type DownloadsPart = 'queue' | 'transfers' | 'history';
 export interface Downloads {
   /**
    * Queues `request`, a download request of the plugin `plugin` that parsed (`ctx.downloads.enqueue`), without waiting
-   * for the download. Throws a `HostError`: `internal` for an HLS stream, not available yet; `forbidden` for a stream
-   * outside the plugin's sites; `too-large` while the queue holds the most items of the plugin it holds.
+   * for the download. Throws a `HostError`: `forbidden` for a stream outside the plugin's sites; `too-large` while the
+   * queue holds the most items of the plugin it holds.
    */
   enqueue(plugin: string, request: DownloadRequest): void;
   /** Those of `keys` that name an item of the plugin `plugin` that finished, in their order. */
@@ -189,17 +195,11 @@ interface Running {
   received: number;
   total: number | null;
   streams?: { done: number; count: number };
+  /** How many segments of the HLS stream it downloads are done, of how many. */
+  segments?: { done: number; count: number };
+  /** The playlists of its streams, by their order, once read: one for an HLS stream, none for another. */
+  playlists?: (MediaPlaylist | undefined)[];
   assembly?: { fraction: number | null };
-}
-
-/** The refusal of a response whose status the download does not take. */
-class StatusError extends Error {
-  constructor(
-    readonly status: number,
-    url: string
-  ) {
-    super(`${url} answered with the status ${status}`);
-  }
 }
 
 /**
@@ -207,7 +207,9 @@ class StatusError extends Error {
  * order they were queued, each as a stream of its plugin's session written to a partial file and saved in the plugin's
  * download folder (`createDownloadFolders`). The streams of an item of several are downloaded one after another, each
  * to a file of its own in the item's partial folder, and put together with ffmpeg in the container its path names;
- * ffmpeg is looked for before the first of them. The progress of an item lives in memory alone; the database learns
+ * ffmpeg is looked for before the first of them. The segments of an HLS stream are joined into its file
+ * (`fetchSegments`), and the playlists of an item are all read, and every address they name checked against its
+ * plugin's sites, before its first segment. The progress of an item lives in memory alone; the database learns
  * when an item is queued and how it ended. An item stops once its plugin may no longer run, or once its plugin's sites
  * no longer take an address it is still to download from; reading the plugin again or updating it does not stop it
  * otherwise. Items an earlier run of the app left not over are stopped as quit, and their partial files deleted, when
@@ -366,14 +368,18 @@ export function createDownloads({
 
   /**
    * Downloads the streams of `entry`, one after another, each into a file of its own in the item's partial folder, puts
-   * them together with ffmpeg and saves the result, and resolves with how the item ended. ffmpeg is looked for before
-   * the first stream is requested. A partial folder whose result is not saved is discarded.
+   * them together with ffmpeg and saves the result, and resolves with how the item ended. ffmpeg is looked for, and the
+   * playlists of its HLS streams read, before the first stream is requested. A partial folder whose result is not saved
+   * is discarded.
    */
   async function downloadTogether(entry: Entry, transfer: Running): Promise<Ending> {
     const { signal } = transfer.controller;
+    const count = entry.streams.length;
+    let playlists: (MediaPlaylist | undefined)[];
 
     try {
       await postprocess.ready();
+      playlists = await readPlaylists(entry, transfer);
     } catch (error) {
       return endingOf(error, signal);
     }
@@ -382,18 +388,23 @@ export function createDownloads({
       const folder = await folders.openFolder(entry.id);
       const inputs: string[] = [];
 
-      for (const [index, requested] of entry.streams.entries()) {
+      for (const index of entry.streams.keys()) {
         const input = join(folder, String(index));
         const partial = await folders.create(input);
 
         delete transfer.url;
+        delete transfer.segments;
         transfer.received = 0;
         transfer.total = null;
-        transfer.streams = { done: index, count: entry.streams.length };
+
+        if (count > 1) {
+          transfer.streams = { done: index, count };
+        }
+
         progressed();
 
         try {
-          await fetchStream(entry, requested, transfer, partial);
+          await fetchInto(entry, index, transfer, partial);
         } finally {
           await partial.close();
         }
@@ -402,12 +413,21 @@ export function createDownloads({
       }
 
       const result = join(folder, 'result');
+      const durations = playlists.flatMap((playlist) => (playlist ? [playlist.duration] : []));
 
-      transfer.streams = { done: entry.streams.length, count: entry.streams.length };
+      if (count > 1) {
+        transfer.streams = { done: count, count };
+      }
+
       transfer.assembly = { fraction: null };
       progressed();
       await postprocess.assemble(
-        { inputs, output: result, container: containerExtension(entry.path) as ContainerExtension },
+        {
+          inputs,
+          output: result,
+          container: containerExtension(entry.path) as ContainerExtension,
+          ...(durations.length > 0 && { duration: Math.max(...durations) }),
+        },
         signal,
         (fraction) => {
           transfer.assembly = { fraction };
@@ -427,6 +447,71 @@ export function createDownloads({
 
       return endingOf(error, signal);
     }
+  }
+
+  /**
+   * Reads the playlist of every HLS stream of `entry`, one after another, keeping them in `transfer` as they come, and
+   * resolves with them by the order of the streams. Refuses as `forbidden` an item one of whose playlists names an
+   * address outside its plugin's sites, before a segment of any is requested.
+   */
+  async function readPlaylists(entry: Entry, transfer: Running): Promise<(MediaPlaylist | undefined)[]> {
+    const playlists: (MediaPlaylist | undefined)[] = [];
+
+    transfer.playlists = playlists;
+
+    for (const requested of entry.streams) {
+      playlists.push(
+        requested.kind === 'hls' ? await fetchPlaylist(hlsFetch(entry, requested, transfer), requested.url) : undefined
+      );
+    }
+
+    const sites = plugins.runnable(entry.plugin)?.sites ?? [];
+    const outside = playlists
+      .flatMap((playlist) => (playlist ? playlistAddresses(playlist) : []))
+      .find((url) => !sitesAllow(sites, new URL(url).hostname));
+
+    if (outside !== undefined) {
+      throw createHostError({
+        code: 'forbidden',
+        message: `A download was refused: ${outside} is not on a site the plugin declares`,
+      });
+    }
+
+    return playlists;
+  }
+
+  /**
+   * Downloads the stream `index` of `entry` into `partial`, telling how far it has got in `transfer`: an HLS stream as
+   * the segments of its playlist, read before, any other as the body of its request.
+   */
+  async function fetchInto(entry: Entry, index: number, transfer: Running, partial: PartialFile): Promise<void> {
+    const requested = entry.streams[index];
+    const playlist = transfer.playlists?.[index];
+
+    if (!playlist) {
+      await fetchStream(entry, requested, transfer, partial);
+      return;
+    }
+
+    const segments = playlist.segments.length;
+
+    transfer.segments = { done: 0, count: segments };
+    await fetchSegments(hlsFetch(entry, requested, transfer), playlist, partial, (done, bytes) => {
+      transfer.segments = { done, count: segments };
+      transfer.received = bytes;
+      progressed();
+    });
+  }
+
+  /** What the HLS stream `requested` of `entry` is fetched with, in its plugin's session, with its headers. */
+  function hlsFetch(entry: Entry, requested: Stream, transfer: Running): HlsFetch {
+    const { signal } = transfer.controller;
+
+    return {
+      request: (resource, receive) => stream(entry.plugin, resource, signal, receive),
+      ...(requested.headers && { headers: requested.headers }),
+      signal,
+    };
   }
 
   /**
@@ -503,13 +588,6 @@ export function createDownloads({
 
   return {
     enqueue(plugin, request) {
-      if (request.streams.some((requested) => requested.kind === 'hls')) {
-        throw createHostError({
-          code: 'internal',
-          message: 'ctx.downloads.enqueue was refused: HLS downloads are not available in this version of Wissel yet',
-        });
-      }
-
       const sites = plugins.runnable(plugin)?.sites ?? [];
       const outside = request.streams.find((requested) => !sitesAllow(sites, new URL(requested.url).hostname));
 
@@ -576,6 +654,7 @@ export function createDownloads({
                 received: transfer.received,
                 total: transfer.total,
                 ...(transfer.streams && { streams: transfer.streams }),
+                ...(transfer.segments && { segments: transfer.segments }),
                 ...(transfer.assembly && { assembly: transfer.assembly }),
               },
             ]
@@ -680,8 +759,10 @@ function putTogether(streams: readonly Stream[]): boolean {
 }
 
 /**
- * The addresses the download of `entry`, running as `transfer`, is still to reach: its stream's, or the one its
- * request reached once its response came, and those of the streams after it. None once its streams are put together.
+ * The addresses the download of `entry`, running as `transfer`, is still to reach: those its stream is to request,
+ * and those of the streams after it. A stream whose playlist is read is to request what its playlist names, from the
+ * segment it is at; a stream it is downloading otherwise its address, or the one its request reached once its response
+ * came; a stream after it its address. None once its streams are put together.
  */
 function addressesAhead(entry: Entry, transfer: Running): string[] {
   if (transfer.assembly) {
@@ -690,16 +771,25 @@ function addressesAhead(entry: Entry, transfer: Running): string[] {
 
   const current = transfer.streams?.done ?? 0;
 
-  return [
-    transfer.url ?? entry.streams[current].url,
-    ...entry.streams.slice(current + 1).map((requested) => requested.url),
-  ];
+  return entry.streams.slice(current).flatMap((requested, offset) => {
+    const playlist = transfer.playlists?.[current + offset];
+
+    if (playlist) {
+      return playlistAddresses(playlist, offset === 0 ? (transfer.segments?.done ?? 0) : 0);
+    }
+
+    return [offset === 0 ? (transfer.url ?? requested.url) : requested.url];
+  });
 }
 
 /** Why a download that stopped with `error` failed. */
 function failureOf(error: unknown): Failure {
   if (error instanceof FfmpegError) {
     return { kind: 'ffmpeg', reason: error.reason, message: error.message };
+  }
+
+  if (error instanceof PlaylistError) {
+    return { kind: 'playlist', reason: error.reason, message: error.message };
   }
 
   if (error instanceof StatusError) {

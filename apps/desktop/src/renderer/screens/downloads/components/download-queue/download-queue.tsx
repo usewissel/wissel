@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Button, Heading, Text } from '@urapps/ui';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import type { QueuedItem, Transfer } from '../../../../../shared/ipc/downloads';
@@ -108,64 +109,85 @@ interface TransferProgressProps {
 }
 
 /**
- * How far a download has got, as a bar and in words: the bytes its stream received, of those its response told, and
- * which of its streams it is, if it has several; then the share of the result written while its streams are put
- * together, if it is known.
+ * How far a download has got, as a bar and in words: the bytes its stream received, of those its response told, which
+ * of its streams it is, if it has several, and which segment, for an HLS stream, which the bar counts; then the share
+ * of the result written while its streams are put together, if it is known.
  */
 function TransferProgress({ title, transfer }: TransferProgressProps) {
   const { t, i18n } = useTranslation();
 
   if (transfer?.assembly) {
-    const { fraction } = transfer.assembly;
-
-    return (
-      <>
-        <progress
-          className={classes.progress}
-          max={1}
-          value={fraction ?? undefined}
-          aria-label={t('downloads.queue.assemblingLabel', { title })}
-        />
-        <Text size="xs" color="secondary">
-          {fraction === null
-            ? t('downloads.queue.assembling')
-            : t('downloads.queue.assemblingShare', { share: formatShare(fraction, i18n.language) })}
-        </Text>
-      </>
-    );
+    return <AssemblyProgress title={title} fraction={transfer.assembly.fraction} />;
   }
 
-  const bytes =
-    transfer === undefined
-      ? undefined
-      : transfer.total === null
-        ? formatSize(transfer.received, i18n.language)
-        : t('downloads.queue.progress', {
-            received: formatSize(transfer.received, i18n.language),
-            total: formatSize(transfer.total, i18n.language),
-          });
+  const segments = transfer?.segments;
 
   return (
     <>
       <progress
         className={classes.progress}
-        max={transfer?.total ?? undefined}
-        value={transfer?.total === null ? undefined : transfer?.received}
+        max={segments ? segments.count : (transfer?.total ?? undefined)}
+        value={segments ? segments.done : transfer?.total === null ? undefined : transfer?.received}
         aria-label={t('downloads.queue.downloading', { title })}
       />
-      {bytes !== undefined && (
+      {transfer !== undefined && (
         <Text size="xs" color="secondary">
-          {transfer?.streams
-            ? t('downloads.queue.stream', {
-                number: transfer.streams.done + 1,
-                count: transfer.streams.count,
-                progress: bytes,
-              })
-            : bytes}
+          {transferWords(transfer, t, i18n.language)}
         </Text>
       )}
     </>
   );
+}
+
+interface AssemblyProgressProps {
+  /** What the item is called. */
+  title: string;
+  /** The share of the result written, from 0 to 1, if it is known. */
+  fraction: number | null;
+}
+
+/** How far putting the streams of a download together has got, as a bar and in words. */
+function AssemblyProgress({ title, fraction }: AssemblyProgressProps) {
+  const { t, i18n } = useTranslation();
+
+  return (
+    <>
+      <progress
+        className={classes.progress}
+        max={1}
+        value={fraction ?? undefined}
+        aria-label={t('downloads.queue.assemblingLabel', { title })}
+      />
+      <Text size="xs" color="secondary">
+        {fraction === null
+          ? t('downloads.queue.assembling')
+          : t('downloads.queue.assemblingShare', { share: formatShare(fraction, i18n.language) })}
+      </Text>
+    </>
+  );
+}
+
+/**
+ * How far a download whose streams are not being put together has got, in words: the bytes its stream received, of
+ * those its response told, the segment it is at, for an HLS stream, and the stream it is at, if it has several.
+ */
+function transferWords(transfer: Transfer, t: TFunction, language: string): string {
+  const { received, total, segments, streams } = transfer;
+  const bytes =
+    total === null
+      ? formatSize(received, language)
+      : t('downloads.queue.progress', { received: formatSize(received, language), total: formatSize(total, language) });
+  const inStream = segments
+    ? t('downloads.queue.segment', {
+        number: Math.min(segments.done + 1, segments.count),
+        count: segments.count,
+        progress: bytes,
+      })
+    : bytes;
+
+  return streams
+    ? t('downloads.queue.stream', { number: streams.done + 1, count: streams.count, progress: inStream })
+    : inStream;
 }
 
 /** `fraction`, from 0 to 1, as a whole percentage: 40 %. */
