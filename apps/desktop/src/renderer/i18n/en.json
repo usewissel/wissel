@@ -104,6 +104,10 @@
       "waiting": "Waiting for its turn.",
       "downloading": "Downloading {{title}}",
       "progress": "{{received}} of {{total}}",
+      "stream": "Stream {{number}} of {{count}}: {{progress}}",
+      "assembling": "Putting it together…",
+      "assemblingShare": "Putting it together: {{share}}",
+      "assemblingLabel": "Putting {{title}} together",
       "cancel": "Cancel",
       "cancelLabel": "Cancel the download of {{title}}"
     },
@@ -121,7 +125,11 @@
         "network": "The download failed on the way.",
         "access": "Wissel may not write to this folder.",
         "space": "There is no space left on the disk.",
-        "file": "The file could not be saved."
+        "file": "The file could not be saved.",
+        "ffmpeg": {
+          "missing": "Wissel could not find ffmpeg, which it puts the streams of a download together with.",
+          "failed": "The streams of this download could not be put together."
+        }
       },
       "reveal": "Show in Finder",
       "revealLabel": "Show {{title}} in Finder",

@@ -216,6 +216,12 @@ function failureText(failure: Failure, plugin: string, t: TFunction): string {
     return t('downloads.history.failed.file');
   }
 
+  if (failure.kind === 'ffmpeg') {
+    return failure.reason === 'missing'
+      ? t('downloads.history.failed.ffmpeg.missing')
+      : t('downloads.history.failed.ffmpeg.failed');
+  }
+
   return failure.kind === 'forbidden'
     ? t('downloads.history.failed.forbidden', { name: plugin })
     : t('downloads.history.failed.network');
