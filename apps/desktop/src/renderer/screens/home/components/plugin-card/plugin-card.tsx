@@ -22,8 +22,9 @@ interface PluginCardProps {
 
 /**
  * An installed plugin: its icon, name, description and version while its files pass the check, its id otherwise; its
- * state, running included; and the actions on it: opening the link in the field with it while it is switched on and
- * ready, switching it on or off, reviewing the access it asks for, removing it.
+ * state, running included; the answers the user asked its picker to remember, each of which can be forgotten; and the
+ * actions on it: opening the link in the field with it while it is switched on and ready, switching it on or off,
+ * reviewing the access it asks for, removing it.
  */
 export function PluginCard({ plugin, url, onReview }: PluginCardProps) {
   const { t } = useTranslation();
@@ -31,10 +32,12 @@ export function PluginCard({ plugin, url, onReview }: PluginCardProps) {
   const running = useHostStore((state) =>
     state.runs.some((run) => run.plugin === plugin.id && run.status.kind === 'running')
   );
+  const remembered = useHostStore((state) => state.remembered);
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { id, source, details, status } = plugin;
   const name = details?.name ?? id;
+  const choices = remembered.filter((choice) => choice.plugin === id);
 
   async function run(command: () => Promise<unknown>) {
     setError(null);
@@ -85,6 +88,25 @@ export function PluginCard({ plugin, url, onReview }: PluginCardProps) {
           <Text size="xs" color="secondary" className={classes.path}>
             {source.path}
           </Text>
+        )}
+        {choices.length > 0 && (
+          <ul className={classes.remembered} aria-label={t('home.plugins.card.remembered', { name })}>
+            {choices.map(({ rememberAs, label }) => (
+              <li key={rememberAs} className={classes.choice}>
+                <Text tag="span" size="s" color="secondary" dir="auto">
+                  {t('home.plugins.card.rememberedChoice', { label })}
+                </Text>
+                <Button
+                  size="s"
+                  variant="ghost"
+                  color="secondary"
+                  aria-label={t('home.plugins.card.forgetLabel', { label })}
+                  onClick={() => void run(() => client.invoke('pickers:forget', { id, rememberAs }))}>
+                  {t('home.plugins.card.forget')}
+                </Button>
+              </li>
+            ))}
+          </ul>
         )}
         {status.kind === 'needs-consent' && (
           <div className={classes.consent}>

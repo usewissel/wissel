@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { Button, Heading, Text } from '@urapps/ui';
 import { useTranslation } from 'react-i18next';
 
+import type { OpenPicker } from '../../../../../shared/ipc/pickers';
 import type { Run } from '../../../../../shared/ipc/runs';
 import { client, failureMessage } from '../../../../ipc/client';
 import { useHostStore } from '../../../../state/store';
+import { RunPicker } from '../run-picker';
 
 import classes from './plugin-runs.module.css';
 
@@ -16,12 +18,14 @@ const STOPPED = {
 
 /**
  * The last run of each plugin that has one, in the order they started: the plugin, the link it was handed, and where
- * its handling stands; a run that is going on can be cancelled, and one that is over closed.
+ * its handling stands, with the first picker the plugin keeps open while it runs; a run that is going on can be
+ * cancelled, and one that is over closed.
  */
 export function PluginRuns() {
   const { t } = useTranslation();
   const runs = useHostStore((state) => state.runs);
   const plugins = useHostStore((state) => state.plugins);
+  const pickers = useHostStore((state) => state.pickers);
 
   if (runs.length === 0) {
     return null;
@@ -32,7 +36,12 @@ export function PluginRuns() {
   return (
     <section className={classes.runs} aria-label={t('home.runs.label')}>
       {runs.map((run) => (
-        <PluginRun key={run.plugin} run={run} name={names.get(run.plugin) ?? run.plugin} />
+        <PluginRun
+          key={run.plugin}
+          run={run}
+          name={names.get(run.plugin) ?? run.plugin}
+          picker={pickers.find((picker) => picker.plugin === run.plugin)}
+        />
       ))}
     </section>
   );
@@ -42,9 +51,11 @@ interface PluginRunProps {
   run: Run;
   /** The name of the run's plugin, or its id while its files do not pass the check or once it is removed. */
   name: string;
+  /** The first picker the run's plugin keeps open, if any. */
+  picker?: OpenPicker;
 }
 
-function PluginRun({ run, name }: PluginRunProps) {
+function PluginRun({ run, name, picker }: PluginRunProps) {
   const { t } = useTranslation();
   const [error, setError] = useState<string | null>(null);
   const { status } = run;
@@ -68,7 +79,8 @@ function PluginRun({ run, name }: PluginRunProps) {
         <Text size="xs" color="secondary" className={classes.url} title={run.url}>
           {run.url}
         </Text>
-        {status.kind === 'running' && (
+        {status.kind === 'running' && picker && <RunPicker key={picker.token} picker={picker} name={name} />}
+        {status.kind === 'running' && !picker && (
           <progress
             className={classes.progress}
             max={1}

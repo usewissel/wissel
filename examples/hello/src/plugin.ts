@@ -3,6 +3,12 @@ import type { Context } from '@wissel/sdk';
 
 const STEP_MS = 500;
 
+/** The times `/choose` offers to work for, each with the half-seconds it takes. */
+const DURATIONS = [
+  { id: 'short', label: '2 seconds', details: 'Works for two seconds, then finishes', steps: 4 },
+  { id: 'long', label: '5 seconds', details: 'Works for five seconds, then finishes', steps: 10 },
+];
+
 /** Resolves after `ms`, or rejects with the reason of `signal`, if one is given, once it is aborted. */
 function wait(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -30,7 +36,8 @@ async function work(ctx: Context, steps: number, signal?: AbortSignal): Promise<
 /**
  * Does what the path of the link asks: `/wait` works for five seconds and stops as soon as it is cancelled;
  * `/ignore-cancel` works for twenty seconds and goes on when it is cancelled; `/fail` throws; `/http` requests the link;
- * any other path returns at once.
+ * `/choose` asks how long to work, an answer the host may remember, works that long, and returns at once if the
+ * picker is closed; any other path returns at once.
  */
 export default definePlugin({
   async handle(url, ctx) {
@@ -50,6 +57,18 @@ export default definePlugin({
 
     if (pathname === '/http') {
       await ctx.http.get(url);
+    }
+
+    if (pathname === '/choose') {
+      const choice = await ctx.ui.choose({
+        title: 'How long should the plugin work?',
+        options: DURATIONS,
+        rememberAs: 'duration',
+      });
+
+      if (choice) {
+        await work(ctx, choice.steps, ctx.signal);
+      }
     }
   },
 });

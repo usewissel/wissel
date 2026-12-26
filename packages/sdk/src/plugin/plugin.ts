@@ -28,7 +28,11 @@ export interface HttpCapability {
 
 /** The host's own interface, as far as a plugin may ask for it. */
 export interface UiCapability {
-  /** Shows the picker; resolves with the option the user chose, the very object the plugin passed, or `null`. */
+  /**
+   * Shows the picker; resolves with the option the user chose, the very object the plugin passed, or `null`. With
+   * `rememberAs`, the host answers without showing anything when the user asked it to remember an answer to that
+   * question and the answer is among the options.
+   */
   choose<O extends ChoiceOption>(request: ChooseRequest<O>): Promise<O | null>;
 }
 

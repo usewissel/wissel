@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GateOutcome } from './gate';
 import { makeRequest } from './http';
-import type { HttpResponse } from './http';
+import type { HttpResponse, RequestContext } from './http';
 
 /** A request in a plugin's session, played by the test. */
 class FakeRequest extends EventEmitter {
@@ -56,6 +56,11 @@ class FakeRequest extends EventEmitter {
 
 const SITES = ['archive.org', '*.archive.org', 'localhost'];
 
+const HTTP_REQUEST: Pick<RequestContext, 'call' | 'limit'> = {
+  call: 'ctx.http.request',
+  limit: { bytes: MAX_HTTP_BODY_BYTES, reason: 'the most ctx.http hands to a plugin; a file this large is a download' },
+};
+
 let requests: FakeRequest[];
 let options: ClientRequestConstructorOptions[];
 let outcomes: Map<string, GateOutcome>;
@@ -77,8 +82,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function send(request: HttpRequest, sites: readonly string[] = SITES): Promise<HttpResponse> {
+function send(
+  request: HttpRequest,
+  sites: readonly string[] = SITES,
+  purpose: Pick<RequestContext, 'call' | 'limit'> = HTTP_REQUEST
+): Promise<HttpResponse> {
   return makeRequest(request, {
+    ...purpose,
     open(opened) {
       const fake = new FakeRequest();
 
@@ -240,6 +250,29 @@ describe('makeRequest', () => {
         await expect(response).rejects.toMatchObject({ code: 'too-large' });
         expect(request.aborted).toBe(true);
       }
+    });
+
+    it('holds the body to the limit it is given, and names the call and the limit in its refusals', async () => {
+      const purpose = { call: 'A request for an image', limit: { bytes: 2 * 2 ** 20, reason: 'the most it may hold' } };
+      const declared = send({ url: 'https://archive.org/a.png' }, SITES, purpose);
+
+      requests[0].respond(200, { 'content-length': String(2 * 2 ** 20 + 1) }, [], false);
+
+      await expect(declared).rejects.toMatchObject({
+        code: 'too-large',
+        message:
+          'A request for an image was refused: the response of https://archive.org/a.png is larger than 2 MiB, the most it may hold',
+      });
+
+      const counted = send({ url: 'https://archive.org/b.png' }, SITES, purpose);
+
+      requests[1].respond(200, {}, [Buffer.alloc(2 * 2 ** 20), Buffer.alloc(1)], false);
+
+      await expect(counted).rejects.toMatchObject({ code: 'too-large' });
+      await expect(send({ url: 'https://example.com/' }, SITES, purpose)).rejects.toMatchObject({
+        code: 'forbidden',
+        message: 'A request for an image was refused: https://example.com/ is not on a site the plugin declares',
+      });
     });
 
     it('hands over a body of exactly the most', async () => {

@@ -57,6 +57,45 @@ describe('chooseRequestSchema', () => {
   it('refuses a choice of several options', () => {
     expect(chooseRequestSchema.safeParse({ ...request, multiple: true }).success).toBe(false);
   });
+
+  it.each(['quality', 'audio-language', 'size-2', 'x'.repeat(64)])('accepts the question %j to remember', (name) => {
+    expect(chooseRequestSchema.safeParse({ ...request, rememberAs: name }).success).toBe(true);
+  });
+
+  it.each(['', 'Quality', 'audio_language', 'item 1', 'качество', 'x'.repeat(65)])(
+    'refuses the question %j to remember',
+    (name) => {
+      expect(chooseRequestSchema.safeParse({ ...request, rememberAs: name }).success).toBe(false);
+    }
+  );
+
+  it('takes at most 100 options', () => {
+    const options = Array.from({ length: 101 }, (_, index) => ({ id: String(index), label: String(index) }));
+
+    expect(chooseRequestSchema.safeParse({ options: options.slice(0, 100) }).success).toBe(true);
+    expect(chooseRequestSchema.safeParse({ options }).success).toBe(false);
+  });
+
+  it.each([
+    ['title', 300, (text: string) => ({ title: text, options: [{ id: 'x', label: 'x' }] })],
+    ['id', 200, (text: string) => ({ options: [{ id: text, label: 'x' }] })],
+    ['label', 200, (text: string) => ({ options: [{ id: 'x', label: text }] })],
+    ['details', 500, (text: string) => ({ options: [{ id: 'x', label: 'x', details: text }] })],
+  ])('takes a %s of at most %i characters', (_field, length, requestWith) => {
+    expect(chooseRequestSchema.safeParse(requestWith('x'.repeat(length))).success).toBe(true);
+    expect(chooseRequestSchema.safeParse(requestWith('x'.repeat(length + 1))).success).toBe(false);
+  });
+
+  it('takes a thumbnail address of at most 8192 characters', () => {
+    const address = (length: number) => `https://archive.org/${'x'.repeat(length - 'https://archive.org/'.length)}`;
+
+    expect(
+      chooseRequestSchema.safeParse({ options: [{ id: 'x', label: 'x', thumbnail: address(8192) }] }).success
+    ).toBe(true);
+    expect(
+      chooseRequestSchema.safeParse({ options: [{ id: 'x', label: 'x', thumbnail: address(8193) }] }).success
+    ).toBe(false);
+  });
 });
 
 describe('chooseResultSchema', () => {

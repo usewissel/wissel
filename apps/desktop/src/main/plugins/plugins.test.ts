@@ -452,6 +452,29 @@ describe('loadPlugins', () => {
     expect(watchers.size).toBe(0);
   });
 
+  it("keeps the rows that other tables bind to a plugin's id while it is updated, and deletes them with it", async () => {
+    const { database, open } = setUp();
+    const plugins = await open();
+    const update = { ...manifest, version: '1.3.0' };
+    const bound = () =>
+      database
+        .prepare('SELECT plugin_id FROM bound')
+        .all()
+        .map((row) => row.plugin_id);
+
+    database.exec('CREATE TABLE bound (plugin_id TEXT NOT NULL REFERENCES plugins (id) ON DELETE CASCADE) STRICT');
+    await install(plugins, plugins.reviewArchive(await writeArchive('1.2.0.wissel')));
+    database.prepare('INSERT INTO bound (plugin_id) VALUES (:id)').run({ id: ID });
+    await install(plugins, plugins.reviewArchive(await writeArchive('1.3.0.wissel', { 'manifest.json': update })));
+    await plugins.setEnabled(ID, false);
+
+    expect(bound()).toEqual([ID]);
+
+    await plugins.remove(ID);
+
+    expect(bound()).toEqual([]);
+  });
+
   it('gives a plugin removed and installed again a revision above the one it had before', async () => {
     const plugins = await setUp().open();
 

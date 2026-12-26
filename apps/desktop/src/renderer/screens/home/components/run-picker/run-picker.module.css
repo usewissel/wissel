@@ -1,0 +1,91 @@
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-xs);
+  margin-top: var(--uu-space-2xs);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uu-space-xs);
+}
+
+.title {
+  overflow-wrap: anywhere;
+}
+
+.remember {
+  display: flex;
+  align-items: center;
+  gap: var(--uu-space-xs);
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-2xs);
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: var(--uu-space-s);
+  width: 100%;
+  padding: var(--uu-space-xs) var(--uu-space-s);
+  border: 1px solid var(--uu-color-neutral-200);
+  border-radius: var(--uu-radius-s);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.option:hover:not(:disabled) {
+  background-color: var(--uu-color-neutral-a5);
+}
+
+.option:focus-visible {
+  outline: 2px solid var(--uu-color-primary-500);
+  outline-offset: 1px;
+}
+
+.option:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.thumbnail {
+  flex: none;
+  width: 64px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: var(--uu-radius-s);
+  background-color: var(--uu-color-neutral-a5);
+}
+
+.thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.size {
+  flex: none;
+  white-space: nowrap;
+}

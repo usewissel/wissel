@@ -12,3 +12,9 @@ export const HOST_CONTENT_SECURITY_POLICY = [
   "form-action 'none'",
   "frame-ancestors 'none'",
 ].join('; ');
+
+/**
+ * The Content Security Policy of every image the media host serves: whatever an image holds, an SVG with a script
+ * included, it runs and loads nothing, even opened as a page of its own.
+ */
+export const MEDIA_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";

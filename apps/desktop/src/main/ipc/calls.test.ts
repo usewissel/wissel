@@ -10,6 +10,8 @@ const snapshot = {
   app: { revision: 0, value: { name: 'Wissel', version: '0.0.0' } },
   plugins: { revision: 0, value: [] },
   runs: { revision: 0, value: [] },
+  pickers: { revision: 0, value: [] },
+  remembered: { revision: 0, value: [] },
 };
 
 function registerSnapshot() {

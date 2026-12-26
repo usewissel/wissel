@@ -3,8 +3,9 @@ import type { ChooseRequestData } from '../schemas/context/ui.js';
 import type { ChooseRequest } from './plugin.js';
 
 /**
- * What the host receives of `request`: its title, and of each option only the fields the picker shows, without the
- * plugin's own. A request or an option that is not an object is passed on as it is, for the host's schema to refuse.
+ * What the host receives of `request`: its title, the question it is remembered under, and of each option only the
+ * fields the picker shows, without the plugin's own. A request or an option that is not an object is passed on as it
+ * is, for the host's schema to refuse.
  */
 export function toChooseRequestData(request: ChooseRequest): ChooseRequestData {
   const value: unknown = request;
@@ -16,6 +17,7 @@ export function toChooseRequestData(request: ChooseRequest): ChooseRequestData {
   return {
     title: value.title,
     options: value.options.map((option: unknown) => (isObject(option) ? shownFields(option) : option)),
+    rememberAs: value.rememberAs,
   } as ChooseRequestData;
 }
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { toChooseRequestData } from './choose-request.js';
 
 describe('toChooseRequestData', () => {
-  it("keeps the title and the fields the picker shows, leaving out the plugin's own", () => {
+  it("keeps the title, the question remembered and the fields the picker shows, leaving out the plugin's own", () => {
     const options = [
       {
         id: '1080p',
@@ -16,7 +16,7 @@ describe('toChooseRequestData', () => {
       { id: 'audio', label: 'Audio only', extension: '.mp3' },
     ];
 
-    expect(toChooseRequestData({ title: 'A film', options })).toStrictEqual({
+    expect(toChooseRequestData({ title: 'A film', options, rememberAs: 'quality' })).toStrictEqual({
       title: 'A film',
       options: [
         {
@@ -28,6 +28,7 @@ describe('toChooseRequestData', () => {
         },
         { id: 'audio', label: 'Audio only', details: undefined, size: undefined, thumbnail: undefined },
       ],
+      rememberAs: 'quality',
     });
   });
 
