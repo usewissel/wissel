@@ -2,6 +2,13 @@
   "app": {
     "version": "{{name}} {{version}}"
   },
+  "navigation": {
+    "label": "Screens",
+    "home": "Home",
+    "downloads": "Downloads",
+    "downloadsCount": "Downloads ({{count}})",
+    "waiting": "A plugin is waiting for your choice on Home"
+  },
   "home": {
     "link": {
       "label": "Link",
@@ -88,5 +95,8 @@
         "closeLabel": "Close what {{name}} asks without choosing"
       }
     }
+  },
+  "downloads": {
+    "empty": "Nothing has been downloaded yet."
   }
 }

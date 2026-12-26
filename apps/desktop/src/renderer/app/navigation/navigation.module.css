@@ -1,0 +1,6 @@
+.navigation {
+  display: flex;
+  align-items: center;
+  gap: var(--uu-space-m);
+  padding: var(--uu-space-l) var(--uu-space-l) 0;
+}
