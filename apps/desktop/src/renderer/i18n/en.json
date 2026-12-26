@@ -97,6 +97,39 @@
     }
   },
   "downloads": {
-    "empty": "Nothing has been downloaded yet."
+    "empty": "Nothing has been downloaded yet.",
+    "failed": "Something went wrong: {{message}}",
+    "queue": {
+      "label": "Queue",
+      "waiting": "Waiting for its turn.",
+      "downloading": "Downloading {{title}}",
+      "progress": "{{received}} of {{total}}",
+      "cancel": "Cancel",
+      "cancelLabel": "Cancel the download of {{title}}"
+    },
+    "history": {
+      "label": "History",
+      "finished": "Saved as {{path}}, {{size}}.",
+      "cancelled": "Cancelled.",
+      "stopped": {
+        "plugin": "Stopped: {{name}} could no longer run.",
+        "quit": "Stopped: Wissel quit before it was over."
+      },
+      "failed": {
+        "status": "The site answered with the status {{status}}.",
+        "forbidden": "Refused: the address is not on a site {{name}} may reach.",
+        "network": "The download failed on the way.",
+        "access": "Wissel may not write to this folder.",
+        "space": "There is no space left on the disk.",
+        "file": "The file could not be saved."
+      },
+      "reveal": "Show in Finder",
+      "revealLabel": "Show {{title}} in Finder",
+      "missing": "The file is no longer there.",
+      "retry": "Retry",
+      "retryLabel": "Download {{title}} again",
+      "unavailable": "{{name}} cannot run now.",
+      "more": "Show more"
+    }
   }
 }

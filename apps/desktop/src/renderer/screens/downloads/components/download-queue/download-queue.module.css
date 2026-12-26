@@ -1,0 +1,18 @@
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-s);
+}
+
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.progress {
+  width: 100%;
+}

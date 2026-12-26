@@ -1,14 +1,12 @@
-import { Text } from '@urapps/ui';
-import { useTranslation } from 'react-i18next';
-
+import { DownloadHistory, DownloadQueue } from './components';
 import classes from './downloads-screen.module.css';
 
+/** The download queue, and the history of what was downloaded below it. */
 export function DownloadsScreen() {
-  const { t } = useTranslation();
-
   return (
     <main className={classes.screen}>
-      <Text color="secondary">{t('downloads.empty')}</Text>
+      <DownloadQueue />
+      <DownloadHistory />
     </main>
   );
 }
