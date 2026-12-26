@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { downloadRequestSchema } from './downloads.js';
+import { downloadRequestSchema, itemKeysSchema } from './downloads.js';
 
 const request = {
   streams: [{ url: 'https://ia800.us.archive.org/x/film.mp4', headers: { Referer: 'https://archive.org/' } }],
@@ -73,5 +73,41 @@ describe('downloadRequestSchema', () => {
     expect(downloadRequestSchema.safeParse({ ...request, [field]: value }).error?.issues).toMatchObject([
       { path: [field] },
     ]);
+  });
+
+  it.each([
+    ['key', 200],
+    ['title', 300],
+    ['thumbnail', 8192],
+  ])('takes a %s of at most %i characters', (field, length) => {
+    const value = field === 'thumbnail' ? `https://a.org/${'x'.repeat(length - 14)}` : 'x'.repeat(length);
+
+    expect(downloadRequestSchema.safeParse({ ...request, [field]: value }).success).toBe(true);
+    expect(downloadRequestSchema.safeParse({ ...request, [field]: `${value}x` }).error?.issues).toMatchObject([
+      { path: [field] },
+    ]);
+  });
+
+  it('takes a stream address of at most 8192 characters', () => {
+    const url = `https://a.org/${'x'.repeat(8192 - 14)}`;
+
+    expect(downloadRequestSchema.safeParse({ ...request, streams: [{ url }] }).success).toBe(true);
+    expect(downloadRequestSchema.safeParse({ ...request, streams: [{ url: `${url}x` }] }).error?.issues).toMatchObject([
+      { path: ['streams', 0, 'url'] },
+    ]);
+  });
+});
+
+describe('itemKeysSchema', () => {
+  it('takes at most 1000 keys', () => {
+    const keys = Array.from({ length: 1000 }, (_, index) => `key-${index}`);
+
+    expect(itemKeysSchema.safeParse(keys).success).toBe(true);
+    expect(itemKeysSchema.safeParse([...keys, 'one more']).success).toBe(false);
+  });
+
+  it('refuses an empty key and a key longer than 200 characters', () => {
+    expect(itemKeysSchema.safeParse(['']).error?.issues).toMatchObject([{ path: [0] }]);
+    expect(itemKeysSchema.safeParse(['a', 'x'.repeat(201)]).error?.issues).toMatchObject([{ path: [1] }]);
   });
 });

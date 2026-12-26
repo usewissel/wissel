@@ -1,10 +1,10 @@
 import * as z from 'zod';
 
 import type { HostErrorData } from '../../plugin/host-error.js';
-import { relativePathSchema } from '../common.js';
 import { settingsValuesSchema } from '../manifest/settings.js';
 
-import { downloadRequestSchema, itemKeySchema } from './downloads.js';
+import { downloadRequestSchema, itemKeysSchema } from './downloads.js';
+import { fileWriteSchema } from './files.js';
 import { httpRequestSchema, httpResponseSchema } from './http.js';
 import { progressSchema } from './progress.js';
 import { jsonValueSchema, storageKeySchema } from './storage.js';
@@ -20,8 +20,8 @@ export const contextCalls = {
   'http.request': { args: httpRequestSchema, result: httpResponseSchema },
   'ui.choose': { args: chooseRequestSchema, result: chooseResultSchema },
   'downloads.enqueue': { args: downloadRequestSchema, result: z.void() },
-  'downloads.downloaded': { args: z.array(itemKeySchema), result: z.array(itemKeySchema) },
-  'files.write': { args: z.strictObject({ path: relativePathSchema, content: z.string() }), result: z.void() },
+  'downloads.downloaded': { args: itemKeysSchema, result: itemKeysSchema },
+  'files.write': { args: fileWriteSchema, result: z.void() },
   'storage.get': { args: storageKeySchema, result: jsonValueSchema.optional() },
   'storage.set': { args: z.strictObject({ key: storageKeySchema, value: jsonValueSchema }), result: z.void() },
   'storage.delete': { args: storageKeySchema, result: z.void() },
