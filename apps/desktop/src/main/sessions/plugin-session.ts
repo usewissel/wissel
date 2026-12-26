@@ -1,6 +1,8 @@
 import { isIP } from 'node:net';
 import { join } from 'node:path';
+import { isHostError } from '@wissel/sdk';
 import type { HttpRequest } from '@wissel/sdk';
+import { MAX_HTTP_BODY_BYTES } from '@wissel/sdk/schemas';
 import { app, net, session } from 'electron';
 import type { Session } from 'electron';
 
@@ -10,10 +12,27 @@ import { filterAllows } from './filter';
 import { startGate } from './gate';
 import type { Gate, ResolvedAddress } from './gate';
 import { makeRequest } from './http';
-import type { HttpResponse } from './http';
+import type { HttpResponse, RequestContext } from './http';
+import { MAX_IMAGE_BYTES, siteImage } from './images';
+import type { SiteImage } from './images';
 import { pluginPartition } from './partitions';
 import { createSessions } from './sessions';
 import { acceptLanguages, chromeUserAgent } from './user-agent';
+
+/** What a request of `ctx.http` is made for. */
+const HTTP_REQUEST: Pick<RequestContext, 'call' | 'limit'> = {
+  call: 'ctx.http.request',
+  limit: { bytes: MAX_HTTP_BODY_BYTES, reason: 'the most ctx.http hands to a plugin; a file this large is a download' },
+};
+
+/** What a request for an image the host shows is made for. */
+const IMAGE_REQUEST: Pick<RequestContext, 'call' | 'limit'> = {
+  call: 'A request for an image',
+  limit: { bytes: MAX_IMAGE_BYTES, reason: 'the most an image the host shows may hold' },
+};
+
+/** The types of image the host asks a site for: those it shows. */
+const IMAGE_ACCEPT = 'image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.8';
 
 /** A plugin's session, set up for its requests, and the gate every connection of the session goes through. */
 interface PluginSession {
@@ -25,6 +44,12 @@ interface PluginSession {
 export interface PluginSessions {
   /** Makes `request` in the session of the plugin `plugin` (`makeRequest`), stopped once `signal` is aborted. */
   request(plugin: string, request: HttpRequest, signal: AbortSignal): Promise<HttpResponse>;
+  /**
+   * The image at `url`, requested in the session of the plugin `plugin` as `request` makes requests, but with a body
+   * of at most 2 MiB, if its status is a success and its bytes hold an image the host shows (`siteImage`); `undefined`
+   * if the request is refused or fails, `signal` stops it, or what comes is no such image.
+   */
+  image(plugin: string, url: string, signal: AbortSignal): Promise<SiteImage | undefined>;
 }
 
 export interface PluginSessionsOptions {
@@ -38,8 +63,8 @@ export interface PluginSessionsOptions {
  * partitions (`pluginPartition`), with no HTTP cache. A session sends the User-Agent of the Chrome inside Electron and
  * the user's languages, and makes every connection through a gate of its own (`startGate`), which lets through only
  * the sites the plugin may reach at the time, none while it may not run, and resolves names as the session does. The
- * session's filter cancels every request outside those sites as well. The requests of `ctx.http` are made in it with
- * `net.request` (`makeRequest`).
+ * session's filter cancels every request outside those sites as well. The requests of `ctx.http`, and those for the
+ * images the host shows from the plugin's sites, are made in it with `net.request` (`makeRequest`).
  */
 export async function createPluginSessions({ plugins, languages }: PluginSessionsOptions): Promise<PluginSessions> {
   const userAgent = chromeUserAgent(app.userAgentFallback, app.getName());
@@ -81,16 +106,38 @@ export async function createPluginSessions({ plugins, languages }: PluginSession
     clear,
   });
 
-  return {
-    async request(plugin, request, signal) {
-      const { session: ses, gate } = await sessions.of(plugin);
+  /** Makes `request` in the session of the plugin `plugin`, for what `purpose` names (`makeRequest`). */
+  async function send(
+    plugin: string,
+    request: HttpRequest,
+    signal: AbortSignal,
+    purpose: Pick<RequestContext, 'call' | 'limit'>
+  ): Promise<HttpResponse> {
+    const { session: ses, gate } = await sessions.of(plugin);
 
-      return makeRequest(request, {
-        open: (options) => net.request({ ...options, session: ses }),
-        gate,
-        sites: () => sitesOf(plugin),
-        signal,
-      });
+    return makeRequest(request, {
+      ...purpose,
+      open: (options) => net.request({ ...options, session: ses }),
+      gate,
+      sites: () => sitesOf(plugin),
+      signal,
+    });
+  }
+
+  return {
+    request: (plugin, request, signal) => send(plugin, request, signal, HTTP_REQUEST),
+    async image(plugin, url, signal) {
+      try {
+        const response = await send(plugin, { url, headers: { Accept: IMAGE_ACCEPT } }, signal, IMAGE_REQUEST);
+
+        return response.status >= 200 && response.status < 300 ? siteImage(response.body) : undefined;
+      } catch (error) {
+        if (signal.aborted || isHostError(error)) {
+          return undefined;
+        }
+
+        throw error;
+      }
     },
   };
 }
