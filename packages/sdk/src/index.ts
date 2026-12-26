@@ -16,7 +16,7 @@ export type {
   StorageCapability,
   UiCapability,
 } from './plugin/plugin.js';
-export type { DownloadRequest, Stream } from './schemas/context/downloads.js';
+export type { ContainerExtension, DownloadRequest, Stream } from './schemas/context/downloads.js';
 export type { HttpHeaders, HttpRequest } from './schemas/context/http.js';
 export type { LocaleFile } from './schemas/manifest/locale.js';
 export type { Manifest, ManifestInput } from './schemas/manifest/manifest.js';
