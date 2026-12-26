@@ -16,6 +16,15 @@ import classes from './download-history.module.css';
 
 type Failure = Extract<HistoryItem['ending'], { kind: 'failed' }>['failure'];
 
+/** The words of each reason the playlist of an HLS stream is not one Wissel downloads. */
+const PLAYLIST_PROBLEMS = {
+  master: 'downloads.history.failed.playlist.master',
+  live: 'downloads.history.failed.playlist.live',
+  encrypted: 'downloads.history.failed.playlist.encrypted',
+  invalid: 'downloads.history.failed.playlist.invalid',
+  'too-large': 'downloads.history.failed.playlist.tooLarge',
+} as const satisfies Record<Extract<Failure, { kind: 'playlist' }>['reason'], string>;
+
 /** The system's codes for a file that may not be written, and for a disk with no space left. */
 const NO_ACCESS = new Set(['EPERM', 'EACCES']);
 const NO_SPACE = 'ENOSPC';
@@ -214,6 +223,10 @@ function failureText(failure: Failure, plugin: string, t: TFunction): string {
     }
 
     return t('downloads.history.failed.file');
+  }
+
+  if (failure.kind === 'playlist') {
+    return t(PLAYLIST_PROBLEMS[failure.reason]);
   }
 
   if (failure.kind === 'ffmpeg') {

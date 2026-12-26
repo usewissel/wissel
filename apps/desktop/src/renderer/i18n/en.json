@@ -105,6 +105,7 @@
       "downloading": "Downloading {{title}}",
       "progress": "{{received}} of {{total}}",
       "stream": "Stream {{number}} of {{count}}: {{progress}}",
+      "segment": "Segment {{number}} of {{count}}, {{progress}}",
       "assembling": "Putting it together…",
       "assemblingShare": "Putting it together: {{share}}",
       "assemblingLabel": "Putting {{title}} together",
@@ -126,6 +127,13 @@
         "access": "Wissel may not write to this folder.",
         "space": "There is no space left on the disk.",
         "file": "The file could not be saved.",
+        "playlist": {
+          "master": "The address leads to a list of qualities, not to one of them.",
+          "live": "This is a live stream, which Wissel does not record.",
+          "encrypted": "The stream is encrypted in a way Wissel does not open.",
+          "invalid": "The stream's playlist could not be read.",
+          "tooLarge": "The stream's playlist is larger than Wissel takes."
+        },
         "ffmpeg": {
           "missing": "Wissel could not find ffmpeg, which it puts the streams of a download together with.",
           "failed": "The streams of this download could not be put together."
