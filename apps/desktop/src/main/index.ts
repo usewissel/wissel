@@ -1,6 +1,7 @@
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { app, dialog, protocol } from 'electron';
 
+import { createDownloads, markQuarantined } from './downloads';
 import { registerIpc } from './ipc';
 import { createMatching } from './matching';
 import { createPicker } from './picker';
@@ -40,13 +41,25 @@ if (!app.requestSingleInstanceLock()) {
         appVersion: app.getVersion(),
         languages: app.getPreferredSystemLanguages(),
       });
+      const sessions = await createPluginSessions({ plugins, languages: app.getPreferredSystemLanguages() });
+      const downloads = createDownloads({
+        database,
+        plugins,
+        // Named as the data folder is, so that the instance holding the lock of its data folder holds the root too.
+        root: join(app.getPath('downloads'), basename(app.getPath('userData'))),
+        // Windows' Mark of the Web is not set yet.
+        mark: process.platform === 'darwin' ? (file) => markQuarantined(file, app.getName()) : () => Promise.resolve(),
+        thumbnails: join(app.getPath('userData'), 'thumbnails'),
+        stream: (plugin, stream, signal, receive) => sessions.stream(plugin, stream, signal, receive),
+        image: (plugin, url, signal) => sessions.image(plugin, url, signal),
+      });
 
       app.on('will-quit', () => {
+        downloads.close();
         plugins.close();
         database.close();
       });
 
-      const sessions = await createPluginSessions({ plugins, languages: app.getPreferredSystemLanguages() });
       const picker = createPicker({
         database,
         plugins,
@@ -59,6 +72,11 @@ if (!app.requestSingleInstanceLock()) {
         handlers: {
           'http.request': (request, { plugin, signal }) => sessions.request(plugin, request, signal),
           'ui.choose': (request, run) => picker.choose(request, run),
+          'downloads.enqueue': (request, { plugin }) =>
+            Promise.resolve().then(() => downloads.enqueue(plugin, request)),
+          'downloads.downloaded': (keys, { plugin }) =>
+            Promise.resolve().then(() => downloads.downloaded(plugin, keys)),
+          'files.write': ({ path, content }, { plugin, signal }) => downloads.write(plugin, path, content, signal),
         },
       });
 

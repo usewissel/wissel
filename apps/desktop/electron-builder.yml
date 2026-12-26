@@ -1,3 +1,6 @@
 appId: io.github.usewissel.wissel
 files:
   - out/**/*
+mac:
+  extendInfo:
+    NSDownloadsFolderUsageDescription: Wissel saves the files its plugins download in a Wissel folder in your Downloads.
