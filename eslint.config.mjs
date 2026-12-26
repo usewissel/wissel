@@ -15,6 +15,7 @@ const mainModuleImports = {
   downloads: [],
   ipc: ['matching', 'plugins', 'runtime', 'window'],
   matching: ['plugins'],
+  picker: ['storage'],
   plugins: ['storage'],
   postprocess: [],
   runtime: ['plugins'],
