@@ -17,8 +17,9 @@ const run: Run = { plugin: ID, url: URL, status: { kind: 'running', progress: nu
 describe('mirrorRuns', () => {
   it('sends the slice of the runs whole whenever they change', () => {
     const changes: StateChange[] = [];
-    const mirror = createMirror({ app, plugins: [], runs: [], pickers: [], remembered: [] }, (change) =>
-      changes.push(change)
+    const mirror = createMirror(
+      { app, plugins: [], runs: [], pickers: [], remembered: [], downloads: [], transfers: [], history: 0 },
+      (change) => changes.push(change)
     );
     let runs: Run[] = [];
     let announce = (): void => undefined;

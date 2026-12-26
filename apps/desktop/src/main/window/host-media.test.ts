@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { MEDIA_ORIGIN, pickerThumbnailUrl, pluginIconUrl, reviewIconUrl } from '../../shared/ipc/media';
+import {
+  downloadThumbnailUrl,
+  MEDIA_ORIGIN,
+  pickerThumbnailUrl,
+  pluginIconUrl,
+  reviewIconUrl,
+} from '../../shared/ipc/media';
 
 import { MEDIA_CONTENT_SECURITY_POLICY } from './content-security-policy';
 import { serveMedia } from './host-media';
@@ -10,6 +16,7 @@ import { HOST_SCHEME } from './host-protocol';
 const icon: HostImage = { bytes: new Uint8Array([137, 80, 78, 71]), type: 'image/png' };
 const vector: HostImage = { bytes: new TextEncoder().encode('<svg/>'), type: 'image/svg+xml' };
 const thumbnail: HostImage = { bytes: new Uint8Array([0xff, 0xd8, 0xff]), type: 'image/jpeg' };
+const download: HostImage = { bytes: new TextEncoder().encode('RIFF'), type: 'image/webp' };
 
 const PICKER = '5f0c2a9e-7d1b-4c3a-9e8f-0a1b2c3d4e5f';
 
@@ -20,6 +27,7 @@ function fakeMedia() {
     thumbnail: vi.fn((token: string, index: number) =>
       Promise.resolve(token === PICKER && index === 2 ? thumbnail : undefined)
     ),
+    downloadThumbnail: vi.fn((id: number) => Promise.resolve(id === 12 ? download : undefined)),
   } satisfies HostMedia;
 }
 
@@ -48,6 +56,15 @@ describe('serveMedia', () => {
     expect(response.headers.get('content-type')).toBe('image/jpeg');
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(thumbnail.bytes);
     expect(media.thumbnail).toHaveBeenCalledWith(PICKER, 2);
+  });
+
+  it('serves the thumbnail of a download item by its id', async () => {
+    const media = fakeMedia();
+    const response = await serveMedia(media, downloadThumbnailUrl(12));
+
+    expect(response.headers.get('content-type')).toBe('image/webp');
+    expect(await response.text()).toBe('RIFF');
+    expect(media.downloadThumbnail).toHaveBeenCalledWith(12);
   });
 
   it.each([
@@ -81,6 +98,13 @@ describe('serveMedia', () => {
     ['an index that is no number', `${MEDIA_ORIGIN}/pickers/${PICKER}/two`],
     ['a negative index', `${MEDIA_ORIGIN}/pickers/${PICKER}/-2`],
     ['an icon of a picker', `${MEDIA_ORIGIN}/pickers/${PICKER}/icon`],
+    ['a download item without a thumbnail to show', downloadThumbnailUrl(13)],
+    ['a download item without its number', `${MEDIA_ORIGIN}/downloads//thumbnail`],
+    ['a download item numbered 0', downloadThumbnailUrl(0)],
+    ['a download item numbered with a leading zero', `${MEDIA_ORIGIN}/downloads/012/thumbnail`],
+    ['a download item numbered with no number', `${MEDIA_ORIGIN}/downloads/twelve/thumbnail`],
+    ['an image of a download item other than its thumbnail', `${MEDIA_ORIGIN}/downloads/12/icon`],
+    ['a path below the thumbnail of a download item', `${MEDIA_ORIGIN}/downloads/12/thumbnail/more`],
   ])('does not find %s', async (_case, url) => {
     expect((await serveMedia(fakeMedia(), url)).status).toBe(404);
   });

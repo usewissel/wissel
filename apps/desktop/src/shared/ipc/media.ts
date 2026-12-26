@@ -18,3 +18,8 @@ export function reviewIconUrl(token: string): string {
 export function pickerThumbnailUrl(token: string, index: number): string {
   return `${MEDIA_ORIGIN}/pickers/${token}/${index}`;
 }
+
+/** The address of the thumbnail of the download item `id`. */
+export function downloadThumbnailUrl(id: number): string {
+  return `${MEDIA_ORIGIN}/downloads/${id}/thumbnail`;
+}

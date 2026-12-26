@@ -13,7 +13,7 @@ const sdkStandsAlone = {
  */
 const mainModuleImports = {
   downloads: ['plugins', 'storage'],
-  ipc: ['matching', 'picker', 'plugins', 'runtime', 'window'],
+  ipc: ['downloads', 'matching', 'picker', 'plugins', 'runtime', 'window'],
   matching: ['plugins'],
   picker: ['plugins', 'storage'],
   plugins: ['storage'],

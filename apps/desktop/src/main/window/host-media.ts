@@ -14,16 +14,22 @@ export interface HostMedia {
   reviewIcon(token: string): Promise<HostImage | undefined>;
   /** The thumbnail of the option at `index` of the open picker `token`, if it has one that can be had. */
   thumbnail(token: string, index: number): Promise<HostImage | undefined>;
+  /** The thumbnail kept for the download item `id`, if it has one. */
+  downloadThumbnail(id: number): Promise<HostImage | undefined>;
 }
 
 /** The index of an option in the address of its thumbnail: a number written as it is, with no leading zero. */
 const OPTION_INDEX = /^(?:0|[1-9]\d*)$/;
 
+/** The number of a download item in the address of its thumbnail: above zero, with no leading zero. */
+const ITEM_ID = /^[1-9]\d*$/;
+
 /**
  * Answers a request of the host protocol's media host for `url` with the image it names: `/plugins/<id>/icon` for the
  * icon of an installed plugin, `/reviews/<token>/icon` for the icon of the plugin held for review,
- * `/pickers/<token>/<index>` for the thumbnail of an option of an open picker. An address names an image only by an
- * id, a token and an index, never by a path on the disk or an address of a site. Any other address, and an image that
+ * `/pickers/<token>/<index>` for the thumbnail of an option of an open picker, `/downloads/<id>/thumbnail` for the
+ * thumbnail of a download item. An address names an image only by an id, a token and an index, never by a path on the
+ * disk or an address of a site. Any other address, and an image that
  * `media` does not have, is answered with 404. Every answer carries `nosniff` and the media's Content Security Policy.
  */
 export async function serveMedia(media: HostMedia, url: string): Promise<Response> {
@@ -55,6 +61,10 @@ function imageAt(media: HostMedia, segments: readonly string[]): Promise<HostIma
 
   if (kind === 'pickers' && OPTION_INDEX.test(name)) {
     return media.thumbnail(key, Number(name));
+  }
+
+  if (kind === 'downloads' && ITEM_ID.test(key) && name === 'thumbnail') {
+    return media.downloadThumbnail(Number(key));
   }
 
   return Promise.resolve(undefined);

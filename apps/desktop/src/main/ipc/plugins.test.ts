@@ -24,8 +24,9 @@ const outcome: ReviewOutcome = { kind: 'refused', refusal: { kind: 'invalid', pr
 describe('mirrorPlugins', () => {
   it('sends the slice of the plugins whole whenever they change', () => {
     const changes: StateChange[] = [];
-    const mirror = createMirror({ app, plugins: [], runs: [], pickers: [], remembered: [] }, (change) =>
-      changes.push(change)
+    const mirror = createMirror(
+      { app, plugins: [], runs: [], pickers: [], remembered: [], downloads: [], transfers: [], history: 0 },
+      (change) => changes.push(change)
     );
     let installed: InstalledPlugin[] = [];
     let announce = (): void => undefined;

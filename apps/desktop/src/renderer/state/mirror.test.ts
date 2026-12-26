@@ -26,6 +26,9 @@ function snapshotAt(revision: number, value = app): StateSnapshot {
     runs: { revision, value: [] },
     pickers: { revision, value: [] },
     remembered: { revision, value: [] },
+    downloads: { revision, value: [] },
+    transfers: { revision, value: [] },
+    history: { revision, value: 0 },
   };
 }
 
@@ -60,7 +63,16 @@ describe('connectMirror', () => {
 
     main.answer(snapshotAt(0));
 
-    expect((await connecting).getState()).toEqual({ app, plugins: [], runs: [], pickers: [], remembered: [] });
+    expect((await connecting).getState()).toEqual({
+      app,
+      plugins: [],
+      runs: [],
+      pickers: [],
+      remembered: [],
+      downloads: [],
+      transfers: [],
+      history: 0,
+    });
   });
 
   it('subscribes to the changes before it asks for the snapshot', async () => {
@@ -88,6 +100,9 @@ describe('connectMirror', () => {
       runs: [],
       pickers: [],
       remembered: [],
+      downloads: [],
+      transfers: [],
+      history: 0,
     });
   });
 
@@ -104,6 +119,9 @@ describe('connectMirror', () => {
       runs: [],
       pickers: [],
       remembered: [],
+      downloads: [],
+      transfers: [],
+      history: 0,
     });
   });
 
@@ -117,7 +135,16 @@ describe('connectMirror', () => {
     main.send(changeAt(1, newerApp));
     main.send(changeAt(2, newestApp));
 
-    expect(store.getState()).toEqual({ app: newestApp, plugins: [], runs: [], pickers: [], remembered: [] });
+    expect(store.getState()).toEqual({
+      app: newestApp,
+      plugins: [],
+      runs: [],
+      pickers: [],
+      remembered: [],
+      downloads: [],
+      transfers: [],
+      history: 0,
+    });
   });
 
   it('drops a change older than the one the store holds', async () => {
@@ -130,7 +157,16 @@ describe('connectMirror', () => {
     main.send(changeAt(2, newestApp));
     main.send(changeAt(1, newerApp));
 
-    expect(store.getState()).toEqual({ app: newestApp, plugins: [], runs: [], pickers: [], remembered: [] });
+    expect(store.getState()).toEqual({
+      app: newestApp,
+      plugins: [],
+      runs: [],
+      pickers: [],
+      remembered: [],
+      downloads: [],
+      transfers: [],
+      history: 0,
+    });
   });
 
   it('applies a change to the plugins, their slice whole, and leaves the other slices as they are', async () => {
@@ -142,6 +178,15 @@ describe('connectMirror', () => {
 
     main.send({ slice: 'plugins', revision: 1, value: [plugin] });
 
-    expect(store.getState()).toEqual({ app, plugins: [plugin], runs: [], pickers: [], remembered: [] });
+    expect(store.getState()).toEqual({
+      app,
+      plugins: [plugin],
+      runs: [],
+      pickers: [],
+      remembered: [],
+      downloads: [],
+      transfers: [],
+      history: 0,
+    });
   });
 });
