@@ -64,6 +64,8 @@ export interface PluginPatterns {
 export interface RunnablePlugin {
   id: string;
   revision: number;
+  /** Where the plugin is loaded from: the host's copy of an archive, or a folder of the plugin's author. */
+  source: 'archive' | 'folder';
   /** The path of the plugin's code among its files. */
   main: string;
   files: PluginFiles;
@@ -314,7 +316,14 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
 
       const { main, permissions } = entry.check.plugin.manifest;
 
-      return { id, revision: entry.revision, main, files: entry.files, sites: permissions.sites };
+      return {
+        id,
+        revision: entry.revision,
+        source: entry.record.source,
+        main,
+        files: entry.files,
+        sites: permissions.sites,
+      };
     },
     settings(id) {
       const entry = entries.get(id);
