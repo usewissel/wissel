@@ -55,6 +55,24 @@ describe('answerCall', () => {
     });
   });
 
+  it('tells a call whose parse throws as a failure in the host, as it tells a handler that throws', async () => {
+    const handler = vi.fn(() => Promise.resolve());
+    const argsThatThrow = {
+      value: 1,
+      get key(): string {
+        throw new Error('The arguments broke the parse');
+      },
+    };
+
+    expect(await answerCall(call('storage.set', argsThatThrow), run, { 'storage.set': handler })).toEqual({
+      type: 'result',
+      call: 7,
+      ok: false,
+      error: { name: 'HostError', code: 'internal', message: 'ctx.storage.set failed in the host' },
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it('refuses a call the host has no handler for as not available yet', async () => {
     expect(await answerCall(call('http.request', { url: 'https://archive.org/' }), run, keys)).toEqual({
       type: 'result',
