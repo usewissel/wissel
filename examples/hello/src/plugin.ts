@@ -1,5 +1,9 @@
-import { definePlugin } from '@wissel/sdk';
-import type { Context } from '@wissel/sdk';
+import { definePlugin, safeFileName } from '@wissel/sdk';
+import type { Context, SettingsValuesOf } from '@wissel/sdk';
+
+import type { settings } from './settings';
+
+type Settings = SettingsValuesOf<typeof settings>;
 
 const STEP_MS = 500;
 
@@ -29,7 +33,7 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** Works for `steps` half-seconds, reporting its progress, and stops once `signal`, if one is given, is aborted. */
-async function work(ctx: Context, steps: number, signal?: AbortSignal): Promise<void> {
+async function work(ctx: Context<Settings>, steps: number, signal?: AbortSignal): Promise<void> {
   for (let step = 1; step <= steps; step += 1) {
     await wait(STEP_MS, signal);
     ctx.progress({ fraction: step / steps });
@@ -37,10 +41,13 @@ async function work(ctx: Context, steps: number, signal?: AbortSignal): Promise<
 }
 
 /**
- * Saves the page of example.com and a JSON file about it beside it; if the history has the page already, asks first
- * whether to save it again, and saves nothing if the picker is closed.
+ * Saves the page of example.com in the folder its setting names, and a JSON file about it beside it if its setting
+ * asks for one; if the history has the page already, asks first whether to save it again, and saves nothing if the
+ * picker is closed.
  */
-async function download(ctx: Context): Promise<void> {
+async function download(ctx: Context<Settings>): Promise<void> {
+  const { folder, writeJson } = await ctx.settings.get();
+  const into = safeFileName(folder);
   const [saved] = await ctx.downloads.downloaded([PAGE.key]);
 
   if (saved !== undefined) {
@@ -56,26 +63,32 @@ async function download(ctx: Context): Promise<void> {
 
   await ctx.downloads.enqueue({
     streams: [{ url: PAGE.url }],
-    path: `Example/${PAGE.title}.html`,
+    path: `${into}/${PAGE.title}.html`,
     key: PAGE.key,
     title: PAGE.title,
   });
-  await ctx.files.write(`Example/${PAGE.title}.json`, JSON.stringify({ url: PAGE.url, title: PAGE.title }, null, 2));
+
+  if (writeJson) {
+    await ctx.files.write(`${into}/${PAGE.title}.json`, JSON.stringify({ url: PAGE.url, title: PAGE.title }, null, 2));
+  }
 }
 
 /**
- * Does what the path of the link asks: `/wait` works for five seconds and stops as soon as it is cancelled;
- * `/ignore-cancel` works for twenty seconds and goes on when it is cancelled; `/fail` throws; `/http` requests the link;
- * `/choose` asks how long to work, an answer the host may remember, works that long, and returns at once if the
- * picker is closed; `/download` saves the page of example.com and a JSON file beside it; any other path returns at
- * once.
+ * Does what the path of the link asks: `/wait` works for the seconds its setting says and stops as soon as it is
+ * cancelled; `/ignore-cancel` works for twenty seconds and goes on when it is cancelled; `/fail` throws; `/http`
+ * requests the link with the method its setting names; `/choose` asks how long to work, an answer the host may
+ * remember, works that long, and returns at once if the picker is closed; `/download` saves the page of example.com,
+ * and a JSON file beside it, as its settings say; `/settings` shows the settings in the picker; any other path returns
+ * at once.
  */
-export default definePlugin({
+export default definePlugin<Settings>({
   async handle(url, ctx) {
     const { pathname } = new URL(url);
 
     if (pathname === '/wait') {
-      await work(ctx, 10, ctx.signal);
+      const { waitSeconds } = await ctx.settings.get();
+
+      await work(ctx, (waitSeconds * 1000) / STEP_MS, ctx.signal);
     }
 
     if (pathname === '/ignore-cancel') {
@@ -87,7 +100,9 @@ export default definePlugin({
     }
 
     if (pathname === '/http') {
-      await ctx.http.get(url);
+      const { method } = await ctx.settings.get();
+
+      await ctx.http.request({ url, method });
     }
 
     if (pathname === '/choose') {
@@ -104,6 +119,15 @@ export default definePlugin({
 
     if (pathname === '/download') {
       await download(ctx);
+    }
+
+    if (pathname === '/settings') {
+      const values = await ctx.settings.get();
+
+      await ctx.ui.choose({
+        title: 'The settings, as ctx.settings.get() gives them',
+        options: Object.entries(values).map(([key, value]) => ({ id: key, label: `${key}: ${JSON.stringify(value)}` })),
+      });
     }
   },
 });
