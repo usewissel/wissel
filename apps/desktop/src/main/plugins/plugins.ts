@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
+import type { Setting } from '@wissel/sdk';
 
 import { archiveSizeProblem, readArchive } from './archive';
 import { checkPlugin, iconType } from './check';
@@ -43,6 +44,8 @@ export interface InstalledPlugin {
   /** The details of the plugin's files as they read now, or `null` while they do not pass the check. */
   details: PluginDetails | null;
   status: PluginStatus;
+  /** Whether the plugin's files declare settings, which they do only while they pass the check. */
+  hasSettings: boolean;
   /**
    * A number that grows whenever the plugin's files are read again. It comes from one counter for every plugin, so
    * it never repeats for an id while the host runs, not even for a plugin removed and installed again.
@@ -66,6 +69,17 @@ export interface RunnablePlugin {
   files: PluginFiles;
   /** The sites its manifest declares, which the user has granted. */
   sites: readonly string[];
+}
+
+/** The settings an installed plugin declares, and their texts in the user's language. */
+export interface PluginSettings {
+  /** The settings of the plugin's manifest, in the order the host draws them. */
+  settings: readonly Setting[];
+  /**
+   * The text that `ref`, a reference of the manifest such as `%settings.quality%`, refers to in the user's language,
+   * or in the plugin's default language where the user's has no such text.
+   */
+  text(ref: string): string;
 }
 
 /** The icon of a plugin: its bytes and their content type. */
@@ -98,6 +112,8 @@ export interface Plugins {
   patterns(): PluginPatterns[];
   /** The installed plugin `id` as it may run, while it is switched on and ready. */
   runnable(id: string): RunnablePlugin | undefined;
+  /** The settings of the installed plugin `id` while its files pass the check, switched on or off. */
+  settings(id: string): PluginSettings | undefined;
   /** Calls `listener` after every change to the installed plugins, until the returned function is called. */
   onChange(listener: () => void): () => void;
   /** Checks the archive in the file `file` and holds it for review, in place of the plugin held before. */
@@ -300,6 +316,18 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
 
       return { id, revision: entry.revision, main, files: entry.files, sites: permissions.sites };
     },
+    settings(id) {
+      const entry = entries.get(id);
+      const plugin = entry && passingPlugin(entry);
+
+      if (!plugin) {
+        return undefined;
+      }
+
+      const locale = localeOf(plugin, languages);
+
+      return { settings: plugin.manifest.settings, text: (ref) => textFor(plugin, locale, ref) };
+    },
     onChange(listener) {
       listeners.add(listener);
 
@@ -439,6 +467,7 @@ function installedPlugin(entry: Entry, languages: readonly string[]): InstalledP
     enabled: record.enabled,
     details: plugin ? detailsOf(plugin, languages) : null,
     status: statusOf(record, check),
+    hasSettings: plugin !== undefined && plugin.manifest.settings.length > 0,
     revision: entry.revision,
   };
 }
@@ -510,7 +539,7 @@ function archiveCopyOf(entry: Entry | undefined): string | undefined {
 
 function detailsOf(plugin: CheckedPlugin, languages: readonly string[]): PluginDetails {
   const { manifest } = plugin;
-  const locale = pickLocale([...plugin.locales.keys()], languages, manifest.defaultLocale);
+  const locale = localeOf(plugin, languages);
 
   return {
     name: textFor(plugin, locale, manifest.name),
@@ -540,4 +569,9 @@ function compareCores(a: string, b: string): number {
   }
 
   return 0;
+}
+
+/** The language of `plugin` to show its texts in to a user whose languages are `languages`. */
+function localeOf(plugin: CheckedPlugin, languages: readonly string[]): string {
+  return pickLocale([...plugin.locales.keys()], languages, plugin.manifest.defaultLocale);
 }

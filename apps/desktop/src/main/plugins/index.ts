@@ -9,6 +9,7 @@ export type {
   PluginIcon,
   PluginPatterns,
   Plugins,
+  PluginSettings,
   PluginsOptions,
   PluginStatus,
   Review,

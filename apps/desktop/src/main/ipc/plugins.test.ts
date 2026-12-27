@@ -16,6 +16,7 @@ const plugin: InstalledPlugin = {
   enabled: true,
   details: { name: 'Internet Archive', description: 'Saves what archive.org holds', version: '1.2.0' },
   status: { kind: 'ready' },
+  hasSettings: false,
   revision: 1,
 };
 

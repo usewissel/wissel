@@ -31,6 +31,36 @@ const german = { name: 'Internet-Archiv', description: 'Speichert, was archive.o
 
 const details = { name: english.name, description: english.description, version: '1.2.0' };
 
+const settings = [
+  {
+    key: 'quality',
+    type: 'choice',
+    label: '%settings.quality%',
+    options: [{ value: 'best', label: '%settings.quality.best%' }],
+    default: 'best',
+  },
+  {
+    key: 'metadata',
+    type: 'toggle',
+    label: '%settings.metadata%',
+    description: '%settings.metadata.hint%',
+    default: true,
+  },
+];
+
+const englishSettings = {
+  'settings.quality': 'Quality',
+  'settings.quality.best': 'Best',
+  'settings.metadata': 'Metadata',
+  'settings.metadata.hint': 'Writes a JSON file beside each download',
+};
+
+const germanSettings = {
+  'settings.quality': 'Qualität',
+  'settings.quality.best': 'Beste',
+  'settings.metadata': 'Metadaten',
+};
+
 /** Whether the tests run as root, whom the permissions of a file do not keep from reading it. */
 const runAsRoot = process.getuid?.() === 0;
 
@@ -170,6 +200,7 @@ describe('loadPlugins', () => {
       enabled: true,
       details,
       status: { kind: 'ready' },
+      hasSettings: false,
       revision: 1,
     };
 
@@ -283,6 +314,7 @@ describe('loadPlugins', () => {
         enabled: true,
         details,
         status: { kind: 'ready' },
+        hasSettings: false,
         revision: 1,
       },
     ]);
@@ -627,6 +659,46 @@ describe('loadPlugins', () => {
 
     expect(plugins.runnable(ID)).toMatchObject({ revision: 4 });
     expect((await open({ appVersion: '0.2.0' })).runnable(ID)).toBeUndefined();
+  });
+
+  it("gives the settings of a plugin whose files pass the check, switched on or off, with their texts in the user's language", async () => {
+    const { watchers, open } = setUp();
+    const plugins = await open({ languages: ['de-DE'] });
+    const withSettings = { ...manifest, settings };
+    const folder = await writeFolder('plugin', {
+      'manifest.json': withSettings,
+      'locales/en.json': { ...english, ...englishSettings },
+      'locales/de.json': { ...german, ...germanSettings },
+    });
+    const reread = async (changed: unknown) => {
+      await writeFile(join(folder, 'manifest.json'), typeof changed === 'string' ? changed : JSON.stringify(changed));
+      await watchers.get(folder)?.();
+    };
+
+    expect(plugins.settings(ID)).toBeUndefined();
+
+    await install(plugins, plugins.reviewFolder(folder));
+    await plugins.setEnabled(ID, false);
+
+    expect(plugins.list()).toMatchObject([{ hasSettings: true }]);
+    expect(plugins.settings(ID)?.settings).toEqual(settings);
+    expect(plugins.settings(ID)?.text('%settings.quality%')).toBe('Qualität');
+    expect(plugins.settings(ID)?.text('%settings.metadata.hint%')).toBe('Writes a JSON file beside each download');
+
+    await reread({ ...withSettings, permissions: { sites: ['archive.org', 'example.com'] } });
+
+    expect(plugins.list()).toMatchObject([{ status: { kind: 'needs-consent' }, hasSettings: true }]);
+    expect(plugins.settings(ID)?.settings).toEqual(settings);
+
+    await reread('{');
+
+    expect(plugins.list()).toMatchObject([{ hasSettings: false }]);
+    expect(plugins.settings(ID)).toBeUndefined();
+
+    await reread(manifest);
+
+    expect(plugins.list()).toMatchObject([{ status: { kind: 'ready' }, hasSettings: false }]);
+    expect(plugins.settings(ID)?.settings).toEqual([]);
   });
 
   it('tells its listeners of every change, until they stop listening', async () => {
