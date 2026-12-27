@@ -11,6 +11,7 @@ import type { DownloadRequest } from '../schemas/context/downloads.js';
 import { httpResponseSchema, MAX_HTTP_BODY_BYTES } from '../schemas/context/http.js';
 import type { HttpRequest } from '../schemas/context/http.js';
 import type { Progress } from '../schemas/context/progress.js';
+import { MAX_STORAGE_BYTES, MAX_STORAGE_KEYS, storageEntryBytes } from '../schemas/context/storage.js';
 import type { JsonValue } from '../schemas/context/storage.js';
 import type { ChoiceOption, ChooseRequestData } from '../schemas/context/ui.js';
 import { manifestSchema } from '../schemas/manifest/manifest.js';
@@ -187,6 +188,7 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
           asHostCall(signal, () => {
             const entry = parse('storage.set', { key, value });
 
+            checkStorageRoom(test.storage, entry.key, entry.value);
             test.storage.set(entry.key, entry.value);
           }),
 
@@ -199,7 +201,7 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
           asHostCall(signal, () => {
             parse('storage.keys', undefined);
 
-            return [...test.storage.keys()];
+            return [...test.storage.keys()].sort(byCodePoints);
           }),
       },
 
@@ -298,6 +300,51 @@ function checkSettings(manifest: Manifest | undefined, values: object | undefine
       throw new Error(`The test gave ${key} the value ${JSON.stringify(value)}, which its setting does not take`);
     }
   }
+}
+
+/**
+ * Throws the host's refusal if keeping `value` under `key`, in place of the value there, would take `storage` past the
+ * keys or the bytes the host keeps for a plugin.
+ */
+function checkStorageRoom(storage: ReadonlyMap<string, JsonValue>, key: string, value: JsonValue): void {
+  if (!storage.has(key) && storage.size >= MAX_STORAGE_KEYS) {
+    throw createHostError({
+      code: 'too-large',
+      message: `ctx.storage.set was refused: the plugin's storage holds at most ${MAX_STORAGE_KEYS} keys`,
+    });
+  }
+
+  let bytes = storageEntryBytes(key, value);
+
+  for (const [other, kept] of storage) {
+    if (other !== key) {
+      bytes += storageEntryBytes(other, kept);
+    }
+  }
+
+  if (bytes > MAX_STORAGE_BYTES) {
+    throw createHostError({
+      code: 'too-large',
+      message:
+        "ctx.storage.set was refused: the plugin's storage holds at most 10 MiB of keys and values written as JSON",
+    });
+  }
+}
+
+/** Orders `a` and `b` by their code points, as SQLite orders text by its bytes in UTF-8. */
+function byCodePoints(a: string, b: string): number {
+  const left = [...a];
+  const right = [...b];
+
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const difference = (left[index].codePointAt(0) ?? 0) - (right[index].codePointAt(0) ?? 0);
+
+    if (difference !== 0) {
+      return difference;
+    }
+  }
+
+  return left.length - right.length;
 }
 
 function checkSite(manifest: Manifest | undefined, call: string, url: string): void {

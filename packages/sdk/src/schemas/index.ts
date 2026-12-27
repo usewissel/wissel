@@ -21,7 +21,15 @@ export { localeFileSchema } from './manifest/locale.js';
 export { manifestSchema, pluginIdSchema } from './manifest/manifest.js';
 export { progressSchema } from './context/progress.js';
 export { MAX_SETTING_TEXT_LENGTH, settingsValuesSchema, settingValueSchema } from './manifest/settings.js';
-export { jsonValueSchema, storageKeySchema } from './context/storage.js';
+export {
+  jsonValueSchema,
+  MAX_STORAGE_BYTES,
+  MAX_STORAGE_KEYS,
+  MAX_STORAGE_VALUE_BYTES,
+  MAX_STORAGE_VALUE_DEPTH,
+  storageKeySchema,
+  storageValueSchema,
+} from './context/storage.js';
 export { choiceOptionSchema, chooseRequestSchema, chooseResultSchema } from './context/ui.js';
 export { isPublicAddress } from '../rules/addresses.js';
 export { relativePathProblem } from '../rules/paths.js';

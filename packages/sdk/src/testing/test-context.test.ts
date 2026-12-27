@@ -5,6 +5,8 @@ import { definePlugin } from '../plugin/plugin.js';
 import { safeFileName } from '../rules/paths.js';
 import { MAX_QUEUED_DOWNLOADS } from '../schemas/context/downloads.js';
 import { MAX_HTTP_BODY_BYTES } from '../schemas/context/http.js';
+import { MAX_STORAGE_BYTES, MAX_STORAGE_KEYS } from '../schemas/context/storage.js';
+import type { JsonValue } from '../schemas/context/storage.js';
 import type { ManifestInput } from '../schemas/manifest/manifest.js';
 
 import { createTestContext } from './test-context.js';
@@ -206,6 +208,12 @@ describe('createTestContext', () => {
     await expect(test.ctx.storage.keys()).resolves.toEqual([]);
   });
 
+  it('lists the keys of the storage in the order of their code points, as the host does', async () => {
+    const test = createTestContext({ storage: { b: 0, '😀': 0, '\uffff': 0, a: 0 } });
+
+    await expect(test.ctx.storage.keys()).resolves.toEqual(['a', 'b', '\uffff', '😀']);
+  });
+
   it('tells which of the keys asked about were downloaded', async () => {
     const test = createTestContext({ downloaded: ['a', 'c'] });
 
@@ -323,6 +331,49 @@ describe('createTestContext', () => {
       await expect(test.ctx.storage.set('when', new Date(0) as never)).rejects.toThrow(
         /^ctx\.storage\.set was refused/
       );
+    });
+
+    it('a value of storage under a key past the most keys the storage holds, as too-large', async () => {
+      const storage = Object.fromEntries(Array.from({ length: MAX_STORAGE_KEYS }, (_, index) => [`${index}`, 0]));
+      const full = createTestContext({ storage });
+
+      await full.ctx.storage.set('0', 1);
+      await expect(full.ctx.storage.set('more', 1)).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'too-large',
+        message: "ctx.storage.set was refused: the plugin's storage holds at most 10000 keys",
+      });
+      expect(full.storage.get('0')).toBe(1);
+      expect(full.storage.has('more')).toBe(false);
+    });
+
+    it('a value that would take the storage past 10 MiB, counting the value it replaces, as too-large', async () => {
+      const room = 10;
+      const full = createTestContext({ storage: { big: 'x'.repeat(MAX_STORAGE_BYTES - 'big'.length - 2 - room) } });
+
+      await full.ctx.storage.set('k', 'abcdefg');
+      await full.ctx.storage.set('k', 'gfedcba');
+      await expect(full.ctx.storage.set('k', 'abcdefgh')).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'too-large',
+        message:
+          "ctx.storage.set was refused: the plugin's storage holds at most 10 MiB of keys and values written as JSON",
+      });
+      expect(full.storage.get('k')).toBe('gfedcba');
+    });
+
+    it('a value of storage nested deeper than 100 levels, as invalid', async () => {
+      let value: JsonValue = 0;
+
+      for (let level = 0; level < 101; level += 1) {
+        value = [value];
+      }
+
+      await expect(test.ctx.storage.set('deep', value)).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'invalid',
+        issues: [{ path: ['value'], message: 'A value nests at most 100 levels of arrays and objects' }],
+      });
     });
 
     it('progress out of range, by throwing where the host would drop it', () => {

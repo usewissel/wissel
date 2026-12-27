@@ -51,16 +51,23 @@ export interface FilesCapability {
   write(path: string, content: string): Promise<void>;
 }
 
-/** The plugin's own data, kept by the host across runs and updates. */
+/**
+ * The plugin's own data, kept by the host across runs and updates: at most 10,000 keys, each of at most 200 characters,
+ * and 10 MiB of keys and values written as JSON.
+ */
 export interface StorageCapability {
   /** Resolves with the value kept under `key`, or `undefined` if there is none. */
   get(key: string): Promise<JsonValue | undefined>;
 
+  /**
+   * Keeps `value` under `key`, in place of the value there: JSON of at most 1 MiB nesting at most 100 levels of arrays
+   * and objects. Rejects as `too-large` when the storage would go past its keys or its bytes.
+   */
   set(key: string, value: JsonValue): Promise<void>;
 
   delete(key: string): Promise<void>;
 
-  /** Resolves with every key that holds a value. */
+  /** Resolves with every key that holds a value, in the order of their code points. */
   keys(): Promise<string[]>;
 }
 
