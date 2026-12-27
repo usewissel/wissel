@@ -40,7 +40,26 @@
         "remembered": "Choices {{name}} remembers",
         "rememberedChoice": "Remembers your choice: {{label}}",
         "forget": "Forget",
-        "forgetLabel": "Forget the choice {{label}}"
+        "forgetLabel": "Forget the choice {{label}}",
+        "settings": "Settings",
+        "settingsLabel": "Settings of {{name}}"
+      },
+      "settings": {
+        "title": "Settings of {{name}}",
+        "reset": "Reset to defaults",
+        "done": "Done",
+        "invalid": {
+          "text": "Enter at most {{max}} characters.",
+          "number": "Enter a number.",
+          "numberBetween": "Enter a number from {{min}} to {{max}}.",
+          "numberAtLeast": "Enter a number of at least {{min}}.",
+          "numberAtMost": "Enter a number of at most {{max}}.",
+          "whole": "Enter a whole number.",
+          "wholeBetween": "Enter a whole number from {{min}} to {{max}}.",
+          "wholeAtLeast": "Enter a whole number of at least {{min}}.",
+          "wholeAtMost": "Enter a whole number of at most {{max}}.",
+          "other": "This value cannot be saved."
+        }
       },
       "removal": {
         "title": "Remove {{name}}?",

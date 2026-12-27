@@ -4,3 +4,4 @@ export { LinkField } from './link-field';
 export { PluginCards } from './plugin-cards';
 export { PluginInstall } from './plugin-install';
 export { PluginRuns } from './plugin-runs';
+export { PluginSettings } from './plugin-settings';
