@@ -41,7 +41,11 @@ export interface TestContextOptions<S> {
    */
   settings?: Partial<S>;
 
-  /** What the plugin's storage holds when the call starts. */
+  /**
+   * What the plugin's storage holds when the call starts. Each entry is one `ctx.storage.set` would keep, and all of
+   * them fit in what the host keeps for a plugin, as the storage of every plugin the host runs does; otherwise the
+   * context is not made.
+   */
   storage?: Record<string, JsonValue>;
 
   /**
@@ -102,6 +106,8 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
 
   checkSettings(manifest, options.settings);
 
+  const storage = startingStorage(options.storage);
+
   const controller = new AbortController();
   const { signal } = controller;
   const downloaded = new Set(options.downloaded);
@@ -111,7 +117,7 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
     choices: [],
     downloads: [],
     files: new Map(),
-    storage: new Map(Object.entries(options.storage ?? {})),
+    storage,
     progress: [],
     abort: (reason) => controller.abort(reason),
     ctx: {
@@ -281,6 +287,42 @@ function parse<Name extends ContextCallName>(name: Name, args: unknown): Context
   }
 
   return parsed.call.args as ContextCallArgs<Name>;
+}
+
+/**
+ * The storage a test starts with, each entry parsed as `ctx.storage.set` parses it. Throws if an entry does not parse,
+ * or if the entries hold more keys or bytes than the host keeps for a plugin.
+ */
+function startingStorage(entries: Record<string, JsonValue> = {}): Map<string, JsonValue> {
+  const storage = new Map<string, JsonValue>();
+  let bytes = 0;
+
+  for (const [key, value] of Object.entries(entries)) {
+    const parsed = parseContextCall('storage.set', { key, value });
+
+    if (!parsed.ok) {
+      throw new Error(
+        `The test starts the storage with a value ctx.storage.set would not keep: ${parsed.error.message}`
+      );
+    }
+
+    storage.set(parsed.call.args.key, parsed.call.args.value);
+    bytes += storageEntryBytes(parsed.call.args.key, parsed.call.args.value);
+  }
+
+  if (storage.size > MAX_STORAGE_KEYS) {
+    throw new Error(
+      `The test starts the storage with ${storage.size} keys, and the host keeps ${MAX_STORAGE_KEYS} at most`
+    );
+  }
+
+  if (bytes > MAX_STORAGE_BYTES) {
+    throw new Error(
+      `The test starts the storage with ${bytes} bytes of keys and values written as JSON, and the host keeps 10 MiB at most`
+    );
+  }
+
+  return storage;
 }
 
 /** Throws if `values` gives a value of a setting `manifest` does not declare, or one its setting does not take. */

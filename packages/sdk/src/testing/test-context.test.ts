@@ -5,7 +5,7 @@ import { definePlugin } from '../plugin/plugin.js';
 import { safeFileName } from '../rules/paths.js';
 import { MAX_QUEUED_DOWNLOADS } from '../schemas/context/downloads.js';
 import { MAX_HTTP_BODY_BYTES } from '../schemas/context/http.js';
-import { MAX_STORAGE_BYTES, MAX_STORAGE_KEYS } from '../schemas/context/storage.js';
+import { MAX_STORAGE_KEYS, MAX_STORAGE_VALUE_BYTES } from '../schemas/context/storage.js';
 import type { JsonValue } from '../schemas/context/storage.js';
 import type { ManifestInput } from '../schemas/manifest/manifest.js';
 
@@ -69,6 +69,16 @@ const plugin = definePlugin<Settings>({
     await ctx.storage.set('offered', [id]);
   },
 });
+
+/**
+ * `count` values of storage under keys of 2 bytes, each taking 1 MiB less one byte with its key: ten of them leave
+ * 10 bytes of the 10 MiB the host keeps for a plugin.
+ */
+function nearlyFull(count: number): Record<string, JsonValue> {
+  return Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [`b${index}`, 'x'.repeat(MAX_STORAGE_VALUE_BYTES - 5)])
+  );
+}
 
 const metadata = {
   title: 'A film: the cut',
@@ -206,6 +216,26 @@ describe('createTestContext', () => {
     await test.ctx.storage.delete('offered');
 
     await expect(test.ctx.storage.keys()).resolves.toEqual([]);
+  });
+
+  it('refuses to be made with a value of storage ctx.storage.set would not keep', () => {
+    const refused =
+      /^The test starts the storage with a value ctx\.storage\.set would not keep: ctx\.storage\.set was refused/;
+
+    expect(() => createTestContext({ storage: { '': 0 } })).toThrow(refused);
+    expect(() => createTestContext({ storage: { when: new Date(0) as never } })).toThrow(refused);
+    expect(() => createTestContext({ storage: { big: 'x'.repeat(MAX_STORAGE_VALUE_BYTES - 1) } })).toThrow(refused);
+  });
+
+  it('refuses to be made with more keys or bytes of storage than the host keeps for a plugin', () => {
+    const keys = Object.fromEntries(Array.from({ length: MAX_STORAGE_KEYS + 1 }, (_, index) => [`${index}`, 0]));
+
+    expect(() => createTestContext({ storage: keys })).toThrow(
+      'The test starts the storage with 10001 keys, and the host keeps 10000 at most'
+    );
+    expect(() => createTestContext({ storage: nearlyFull(11) })).toThrow(
+      /^The test starts the storage with \d+ bytes of keys and values written as JSON, and the host keeps 10 MiB at most$/
+    );
   });
 
   it('lists the keys of the storage in the order of their code points, as the host does', async () => {
@@ -348,8 +378,7 @@ describe('createTestContext', () => {
     });
 
     it('a value that would take the storage past 10 MiB, counting the value it replaces, as too-large', async () => {
-      const room = 10;
-      const full = createTestContext({ storage: { big: 'x'.repeat(MAX_STORAGE_BYTES - 'big'.length - 2 - room) } });
+      const full = createTestContext({ storage: nearlyFull(10) });
 
       await full.ctx.storage.set('k', 'abcdefg');
       await full.ctx.storage.set('k', 'gfedcba');
