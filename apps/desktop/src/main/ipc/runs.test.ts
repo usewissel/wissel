@@ -43,7 +43,7 @@ describe('mirrorRuns', () => {
 /** The run calls registered with a stand-in for `ipcMain` and for the runtime, `fitting` being the plugins that fit. */
 function setUp(fitting: string[]) {
   const handle = vi.fn();
-  const runtime = { start: vi.fn(), cancel: vi.fn(), dismiss: vi.fn() };
+  const runtime = { start: vi.fn(), cancel: vi.fn(), dismiss: vi.fn(), openDevTools: vi.fn() };
 
   handleRunCalls({ handle } as unknown as Pick<IpcMain, 'handle'>, () => true, runtime, { match: () => fitting });
 
@@ -84,11 +84,22 @@ describe('handleRunCalls', () => {
   it.each([
     ['runs:cancel', 'cancel'],
     ['runs:dismiss', 'dismiss'],
-  ] as const)("passes %s for a plugin's run to the runtime", (channel, method) => {
+    ['runs:devtools', 'openDevTools'],
+  ] as const)('passes %s for a plugin to the runtime', (channel, method) => {
     const { runtime, invoke } = setUp([]);
 
     invoke(channel, { id: ID });
 
     expect(runtime[method]).toHaveBeenCalledWith(ID);
+  });
+
+  it('refuses DevTools as the runtime refuses them', () => {
+    const { runtime, invoke } = setUp([]);
+
+    runtime.openDevTools.mockImplementation(() => {
+      throw new Error(`The plugin ${ID} is not loaded from a folder`);
+    });
+
+    expect(() => invoke('runs:devtools', { id: ID })).toThrow(`The plugin ${ID} is not loaded from a folder`);
   });
 });

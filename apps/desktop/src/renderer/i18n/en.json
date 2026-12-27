@@ -42,7 +42,9 @@
         "forget": "Forget",
         "forgetLabel": "Forget the choice {{label}}",
         "settings": "Settings",
-        "settingsLabel": "Settings of {{name}}"
+        "settingsLabel": "Settings of {{name}}",
+        "devTools": "DevTools",
+        "devToolsLabel": "Open the DevTools of {{name}}"
       },
       "settings": {
         "title": "Settings of {{name}}",

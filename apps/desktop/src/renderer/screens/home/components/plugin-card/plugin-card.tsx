@@ -26,7 +26,8 @@ interface PluginCardProps {
  * An installed plugin: its icon, name, description and version while its files pass the check, its id otherwise; its
  * state, running included; the answers the user asked its picker to remember, each of which can be forgotten; and the
  * actions on it: opening the link in the field with it while it is switched on and ready, switching it on or off,
- * opening its settings while its files pass the check and declare some, reviewing the access it asks for, removing it.
+ * opening its settings while its files pass the check and declare some, opening its DevTools while it is loaded from a
+ * folder, switched on and ready, reviewing the access it asks for, removing it.
  */
 export function PluginCard({ plugin, url, onReview, onSettings }: PluginCardProps) {
   const { t } = useTranslation();
@@ -150,6 +151,11 @@ export function PluginCard({ plugin, url, onReview, onSettings }: PluginCardProp
             {t('home.plugins.card.settings')}
           </Button>
         )}
+        <DevToolsButton
+          plugin={plugin}
+          name={name}
+          onOpen={() => void run(() => client.invoke('runs:devtools', { id }))}
+        />
         <Button size="s" variant="ghost" color="danger" onClick={() => setRemoving(true)}>
           {t('home.plugins.card.remove')}
         </Button>
@@ -163,6 +169,32 @@ export function PluginCard({ plugin, url, onReview, onSettings }: PluginCardProp
         />
       )}
     </article>
+  );
+}
+
+interface DevToolsButtonProps {
+  plugin: InstalledPlugin;
+  name: string;
+  onOpen: () => void;
+}
+
+/** The button that opens the DevTools of a plugin loaded from a folder, while the plugin is switched on and ready. */
+function DevToolsButton({ plugin, name, onOpen }: DevToolsButtonProps) {
+  const { t } = useTranslation();
+
+  if (plugin.source.kind !== 'folder' || !plugin.enabled || plugin.status.kind !== 'ready') {
+    return null;
+  }
+
+  return (
+    <Button
+      size="s"
+      variant="ghost"
+      color="secondary"
+      aria-label={t('home.plugins.card.devToolsLabel', { name })}
+      onClick={onOpen}>
+      {t('home.plugins.card.devTools')}
+    </Button>
   );
 }
 
