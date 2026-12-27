@@ -17,6 +17,8 @@ const NO_NETWORK = '127.0.0.1:9';
 export interface Sandbox {
   /** Posts `message` to the sandbox's loader. */
   post(message: HostMessage): void;
+  /** Shows the sandbox's DevTools in a window of their own, in front of the other windows. */
+  openDevTools(): void;
   /** Closes the sandbox's window, then clears the storage of its session. */
   close(): Promise<void>;
 }
@@ -27,17 +29,31 @@ export interface SandboxEvents {
   message(message: unknown): void;
   /** The sandbox is gone: its window was closed, or its process ended. */
   gone(): void;
+  /** The sandbox's DevTools were closed. */
+  devToolsClosed(): void;
 }
 
-/** Opens a sandbox for the plugin `id`, whose code is at `entry` among its files, telling `events` what it does. */
-export type OpenSandbox = (plugin: { id: string; entry: string }, events: SandboxEvents) => Promise<Sandbox>;
+/** How a sandbox's DevTools open: in front of the other windows, or, without `activate`, leaving the focus where it is. */
+export interface DevToolsOptions {
+  activate: boolean;
+}
+
+/**
+ * Opens a sandbox for the plugin `id`, whose code is at `entry` among its files, telling `events` what it does. With
+ * `devTools`, the sandbox's DevTools open before its page loads, so that they miss nothing the plugin's code does.
+ */
+export type OpenSandbox = (
+  plugin: { id: string; entry: string },
+  events: SandboxEvents,
+  devTools?: DevToolsOptions
+) => Promise<Sandbox>;
 
 /**
  * Opens plugins' sandboxes, each serving the files `filesOf` gives for its plugin while the plugin may run. A sandbox is
  * a hidden window that is never shown, so that its timers run at full speed, with no Node and no dialogs, its sound
- * muted and WebRTC kept off UDP. It runs in an in-memory session of the plugin's own: that session serves the sandbox
- * protocol, sends every connection, loopback included, to a proxy that leads nowhere, and refuses every permission.
- * The window gets its port once the loader's page has loaded.
+ * muted and WebRTC kept off UDP; its DevTools, once asked for, open in a window of their own. It runs in an in-memory
+ * session of the plugin's own: that session serves the sandbox protocol, sends every connection, loopback included, to
+ * a proxy that leads nowhere, and refuses every permission. The window gets its port once the loader's page has loaded.
  */
 export function createSandboxOpener(filesOf: (id: string) => PluginFiles | undefined): OpenSandbox {
   const sessions = new Map<string, Promise<Session>>();
@@ -65,7 +81,7 @@ export function createSandboxOpener(filesOf: (id: string) => PluginFiles | undef
     return sandboxSession;
   }
 
-  return async ({ id, entry }, events) => {
+  return async ({ id, entry }, events, devTools) => {
     const sandboxSession = await sessionOf(id);
     const window = new BrowserWindow({
       show: false,
@@ -79,12 +95,19 @@ export function createSandboxOpener(filesOf: (id: string) => PluginFiles | undef
       },
     });
     const { port1, port2 } = new MessageChannelMain();
+    const showDevTools = (activate: boolean) =>
+      window.webContents.openDevTools({ mode: 'detach', activate, title: `${id} — DevTools` });
 
     window.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     window.webContents.setAudioMuted(true);
+    window.webContents.on('devtools-closed', () => events.devToolsClosed());
     port1.on('message', ({ data }) => events.message(data));
     port1.on('close', () => events.gone());
     port1.start();
+
+    if (devTools) {
+      showDevTools(devTools.activate);
+    }
 
     try {
       await window.loadURL(`${SANDBOX_SCHEME}://${id}/`);
@@ -98,6 +121,11 @@ export function createSandboxOpener(filesOf: (id: string) => PluginFiles | undef
 
     return {
       post: (message) => port1.postMessage(message),
+      openDevTools() {
+        if (!window.isDestroyed()) {
+          showDevTools(true);
+        }
+      },
       async close() {
         if (!window.isDestroyed()) {
           window.destroy();
