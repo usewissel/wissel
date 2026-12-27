@@ -12,13 +12,14 @@ export function mirrorRuns(mirror: Mirror, runtime: Pick<Runtime, 'runs' | 'onCh
 }
 
 /**
- * Handles the interface's calls about runs with `runtime`, accepting them from the frames `isHostFrame` accepts. A link
- * is handed only to a plugin whose match patterns fit it, as `matching` tells; the link is kept nowhere but in the run.
+ * Handles the interface's calls about runs, and about the sandboxes they run in, with `runtime`, accepting them from
+ * the frames `isHostFrame` accepts. A link is handed only to a plugin whose match patterns fit it, as `matching` tells;
+ * the link is kept nowhere but in the run.
  */
 export function handleRunCalls(
   ipcMain: Pick<IpcMain, 'handle'>,
   isHostFrame: (frame: WebFrameMain | null) => boolean,
-  runtime: Pick<Runtime, 'start' | 'cancel' | 'dismiss'>,
+  runtime: Pick<Runtime, 'start' | 'cancel' | 'dismiss' | 'openDevTools'>,
   matching: Pick<Matching, 'match'>
 ): void {
   handleCall(ipcMain, 'runs:start', isHostFrame, ({ id, url }) => {
@@ -30,4 +31,5 @@ export function handleRunCalls(
   });
   handleCall(ipcMain, 'runs:cancel', isHostFrame, ({ id }) => runtime.cancel(id));
   handleCall(ipcMain, 'runs:dismiss', isHostFrame, ({ id }) => runtime.dismiss(id));
+  handleCall(ipcMain, 'runs:devtools', isHostFrame, ({ id }) => runtime.openDevTools(id));
 }

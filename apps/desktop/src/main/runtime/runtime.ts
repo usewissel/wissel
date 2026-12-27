@@ -6,15 +6,18 @@ import type { Plugins, RunnablePlugin } from '../plugins';
 
 import { answerCall } from './calls';
 import type { CallHandlers } from './calls';
-import type { OpenSandbox, Sandbox, SandboxEvents } from './sandbox-window';
+import type { DevToolsOptions, OpenSandbox, Sandbox, SandboxEvents } from './sandbox-window';
 
-/** How long a sandbox has, from being opened, to load the plugin's code. */
+/**
+ * How long a sandbox has, from being opened or from its DevTools being closed, to load the plugin's code; while its
+ * DevTools are open, it has no limit.
+ */
 const START_TIMEOUT = 10_000;
 
 /** How long a plugin has, from being asked to cancel its run, to end it, before its sandbox is closed. */
 const CANCEL_TIMEOUT = 5_000;
 
-/** How long a sandbox stays open with no run in it. */
+/** How long a sandbox stays open with no run in it, unless its DevTools are open. */
 const IDLE_TIMEOUT = 60_000;
 
 /** The shortest time between two announcements of progress alone. */
@@ -64,6 +67,11 @@ export interface Runtime {
   cancel(id: string): void;
   /** Lets go of the last run of the plugin `id`, unless it is still running. */
   dismiss(id: string): void;
+  /**
+   * Shows the DevTools of the sandbox of the plugin `id`, opening the sandbox with no run in it if it has none. Throws
+   * if the plugin may not run, or is not loaded from a folder.
+   */
+  openDevTools(id: string): void;
 }
 
 export interface RuntimeOptions {
@@ -93,7 +101,15 @@ interface Slot {
   ready: boolean;
   /** Whether the slot was let go. */
   released: boolean;
-  startTimer: ReturnType<typeof setTimeout>;
+  /** Whether the sandbox's DevTools are open, or are to open once the sandbox does. */
+  devTools: boolean;
+  /**
+   * What kept the plugin's code from loading in the sandbox while its DevTools were open, which keep the sandbox open
+   * to show it; every run started in the sandbox fails with it.
+   */
+  loadError?: Thrown;
+  /** Closes the sandbox if the plugin's code does not load in time. */
+  startTimer?: ReturnType<typeof setTimeout>;
   /** Closes the sandbox once it has had no run in it for a while. */
   idleTimer?: ReturnType<typeof setTimeout>;
   /** Closes the sandbox if the plugin does not end the run the user cancelled in time. */
@@ -107,7 +123,10 @@ interface Slot {
  * opens no new one, until it has had no run in it for a minute and is closed. Every message from a sandbox is parsed
  * before the runtime acts on it, and one that does not parse is dropped; so is one from a sandbox the runtime has let
  * go, or about a run that is not the plugin's current one. The calls of a run are carried out by `handlers` with the
- * run's signal, which is aborted once the run is cancelled or over, its sandbox closed included.
+ * run's signal, which is aborted once the run is cancelled or over, its sandbox closed included. While a sandbox's
+ * DevTools are open, it is not closed for being idle, has no limit on loading the plugin's code, and stays open when
+ * the code fails to load; once its plugin is read again, the plugin's next sandbox opens with DevTools, without taking
+ * the focus, if the plugin may still run from a folder.
  */
 export function createRuntime({ plugins, openSandbox, handlers }: RuntimeOptions): Runtime {
   const runs = new Map<string, RunEntry>();
@@ -118,9 +137,15 @@ export function createRuntime({ plugins, openSandbox, handlers }: RuntimeOptions
   let progressTimer: ReturnType<typeof setTimeout> | undefined;
 
   plugins.onChange(() => {
-    for (const slot of slots.values()) {
-      if (plugins.runnable(slot.plugin)?.revision !== slot.revision) {
-        release(slot, { kind: 'stopped', reason: 'changed' });
+    const changed = [...slots.values()].filter((slot) => plugins.runnable(slot.plugin)?.revision !== slot.revision);
+
+    for (const slot of changed) {
+      release(slot, { kind: 'stopped', reason: 'changed' });
+
+      const runnable = plugins.runnable(slot.plugin);
+
+      if (slot.devTools && runnable?.source === 'folder') {
+        open(slot.plugin, runnable, { activate: false });
       }
     }
   });
@@ -175,42 +200,93 @@ export function createRuntime({ plugins, openSandbox, handlers }: RuntimeOptions
     }
   }
 
-  /** Has `slot` closed once it has stayed with no run in it for too long. */
+  /** Has `slot` closed once it has stayed with no run in it for too long, unless its DevTools are open. */
   function idle(slot: Slot): void {
     clearTimeout(slot.idleTimer);
-    slot.idleTimer = setTimeout(() => release(slot), IDLE_TIMEOUT);
+
+    if (!slot.devTools) {
+      slot.idleTimer = setTimeout(() => release(slot), IDLE_TIMEOUT);
+    }
   }
 
-  /** Opens a sandbox for the plugin `plugin`, once its last sandbox is closed. */
-  function open(plugin: string, { revision, main }: RunnablePlugin): void {
+  /** Has `slot` closed, and the run waiting for it stopped, unless the plugin's code loads in time. */
+  function limitStart(slot: Slot): void {
+    slot.startTimer = setTimeout(() => release(slot, { kind: 'stopped', reason: 'timed-out' }), START_TIMEOUT);
+  }
+
+  /**
+   * Opens a sandbox for the plugin `plugin`, once its last sandbox is closed, with its DevTools open as `devTools` says,
+   * if it says.
+   */
+  function open(plugin: string, { revision, main }: RunnablePlugin, devTools?: DevToolsOptions): void {
     const events: SandboxEvents = {
       message: (message) => receive(slot, message),
       gone: () => release(slot, { kind: 'stopped', reason: 'gone' }),
+      devToolsClosed: () => closeDevTools(slot),
     };
     const opening = (async () => {
       await closing.get(plugin);
 
-      return openSandbox({ id: plugin, entry: main }, events);
+      return openSandbox({ id: plugin, entry: main }, events, devTools);
     })();
-    const slot: Slot = {
-      plugin,
-      revision,
-      opening,
-      ready: false,
-      released: false,
-      startTimer: setTimeout(() => release(slot, { kind: 'stopped', reason: 'timed-out' }), START_TIMEOUT),
-    };
+    const slot: Slot = { plugin, revision, opening, ready: false, released: false, devTools: devTools !== undefined };
+
+    if (!slot.devTools) {
+      limitStart(slot);
+    }
 
     slots.set(plugin, slot);
     void opening.then(
       (sandbox) => {
         if (!slot.released) {
           slot.sandbox = sandbox;
+
+          // DevTools asked for while the sandbox was opening without them.
+          if (slot.devTools && devTools === undefined) {
+            sandbox.openDevTools();
+          }
+
           dispatch(slot);
         }
       },
       () => release(slot, { kind: 'stopped', reason: 'gone' })
     );
+  }
+
+  /**
+   * Lets `slot` go on once its DevTools are closed: it closes at once if the plugin's code failed to load in it, has
+   * the plugin's code load in time if it is not loaded yet, and otherwise idles unless a run goes on in it.
+   */
+  function closeDevTools(slot: Slot): void {
+    if (slots.get(slot.plugin) !== slot || !slot.devTools) {
+      return;
+    }
+
+    slot.devTools = false;
+
+    if (slot.loadError) {
+      release(slot);
+    } else if (!slot.ready) {
+      limitStart(slot);
+    } else if (runs.get(slot.plugin)?.status.kind !== 'running') {
+      idle(slot);
+    }
+  }
+
+  /**
+   * Fails the run waiting for `slot` with `error`, which kept the plugin's code from loading in it, and closes it; while
+   * its DevTools are open, the slot stays open to show the error, and keeps it for the runs started in it to fail with.
+   */
+  function failLoading(slot: Slot, error: Thrown): void {
+    if (!slot.devTools) {
+      release(slot, { kind: 'failed', error });
+
+      return;
+    }
+
+    clearTimeout(slot.startTimer);
+    slot.loadError = error;
+    end(slot.plugin, { kind: 'failed', error });
   }
 
   /** Lets go of `slot`, closing its sandbox, and ends the run in it, if there is one, with `status`. */
@@ -297,7 +373,7 @@ export function createRuntime({ plugins, openSandbox, handlers }: RuntimeOptions
       }
     } else if (message.type === 'load-failed') {
       if (!slot.ready) {
-        release(slot, { kind: 'failed', error: clipped(message.error) });
+        failLoading(slot, clipped(message.error));
       }
     } else if (message.type === 'call') {
       const run = runs.get(plugin);
@@ -362,7 +438,9 @@ export function createRuntime({ plugins, openSandbox, handlers }: RuntimeOptions
 
       const slot = slots.get(id);
 
-      if (slot) {
+      if (slot?.loadError) {
+        end(id, { kind: 'failed', error: slot.loadError });
+      } else if (slot) {
         dispatch(slot);
       } else {
         open(id, runnable);
@@ -392,6 +470,30 @@ export function createRuntime({ plugins, openSandbox, handlers }: RuntimeOptions
       if (runs.get(id)?.status.kind !== 'running' && runs.delete(id)) {
         notify();
       }
+    },
+    openDevTools(id) {
+      const runnable = plugins.runnable(id);
+
+      if (!runnable) {
+        throw new Error(`The plugin ${id} may not run`);
+      }
+
+      if (runnable.source !== 'folder') {
+        throw new Error(`The plugin ${id} is not loaded from a folder`);
+      }
+
+      const slot = slots.get(id);
+
+      if (!slot) {
+        open(id, runnable, { activate: true });
+
+        return;
+      }
+
+      slot.devTools = true;
+      clearTimeout(slot.startTimer);
+      clearTimeout(slot.idleTimer);
+      slot.sandbox?.openDevTools();
     },
   };
 }

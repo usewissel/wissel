@@ -5,7 +5,7 @@ import type { PluginFiles, RunnablePlugin } from '../plugins';
 
 import type { CallHandlers, CallRun } from './calls';
 import { createRuntime } from './runtime';
-import type { OpenSandbox, SandboxEvents } from './sandbox-window';
+import type { DevToolsOptions, OpenSandbox, SandboxEvents } from './sandbox-window';
 
 const ID = 'example.archive';
 const URL = 'https://archive.org/details/film';
@@ -14,6 +14,10 @@ const URL = 'https://archive.org/details/film';
 interface FakeSandbox {
   plugin: { id: string; entry: string };
   events: SandboxEvents;
+  /** How the sandbox was asked to open its DevTools as it opened, if it was. */
+  devTools: DevToolsOptions | undefined;
+  /** How many times the sandbox was asked to show its DevTools once open. */
+  devToolsShown: number;
   posted: HostMessage[];
   closed: boolean;
 }
@@ -26,17 +30,20 @@ function setUp(options: { closeWith?: () => Promise<void>; failOpen?: boolean; h
   const runnable = new Map<string, RunnablePlugin>();
   const listeners = new Set<() => void>();
   const opened: FakeSandbox[] = [];
-  const openSandbox: OpenSandbox = (plugin, events) => {
+  const openSandbox: OpenSandbox = (plugin, events, devTools) => {
     if (options.failOpen) {
       return Promise.reject(new Error('The window could not load'));
     }
 
-    const sandbox: FakeSandbox = { plugin, events, posted: [], closed: false };
+    const sandbox: FakeSandbox = { plugin, events, devTools, devToolsShown: 0, posted: [], closed: false };
 
     opened.push(sandbox);
 
     return Promise.resolve({
       post: (message) => sandbox.posted.push(message),
+      openDevTools() {
+        sandbox.devToolsShown += 1;
+      },
       close() {
         sandbox.closed = true;
 
@@ -64,12 +71,12 @@ function setUp(options: { closeWith?: () => Promise<void>; failOpen?: boolean; h
     runtime,
     opened,
     changes,
-    /** Sets the plugin `id` as runnable at `revision`, or as not runnable, and tells the runtime. */
-    set(id: string, revision: number | undefined) {
+    /** Sets the plugin `id` as runnable at `revision` from `source`, or as not runnable, and tells the runtime. */
+    set(id: string, revision: number | undefined, source: RunnablePlugin['source'] = 'folder') {
       if (revision === undefined) {
         runnable.delete(id);
       } else {
-        runnable.set(id, { id, revision, main: 'plugin.js', files: {} as PluginFiles, sites: [] });
+        runnable.set(id, { id, revision, source, main: 'plugin.js', files: {} as PluginFiles, sites: [] });
       }
 
       for (const listener of listeners) {
@@ -579,6 +586,173 @@ describe('createRuntime', () => {
       await vi.advanceTimersByTimeAsync(60_000);
 
       expect(opened[0].closed).toBe(true);
+    });
+  });
+
+  describe('DevTools', () => {
+    it('refuses them for a plugin that may not run, or one not loaded from a folder', async () => {
+      const { runtime, opened, set } = setUp();
+
+      expect(() => runtime.openDevTools(ID)).toThrow(`The plugin ${ID} may not run`);
+
+      set(ID, 1, 'archive');
+
+      expect(() => runtime.openDevTools(ID)).toThrow(`The plugin ${ID} is not loaded from a folder`);
+
+      await settle();
+
+      expect(opened).toEqual([]);
+    });
+
+    it('opens the sandbox of a plugin that has none with them in front, and keeps it open with no run in it', async () => {
+      const { runtime, opened, set } = setUp();
+
+      set(ID, 1);
+      runtime.openDevTools(ID);
+      await settle();
+
+      expect(opened).toHaveLength(1);
+      expect(opened[0].devTools).toEqual({ activate: true });
+
+      opened[0].events.message({ type: 'ready' });
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(opened[0].posted).toEqual([]);
+      expect(opened[0].closed).toBe(false);
+      expect(runtime.runs()).toEqual([]);
+    });
+
+    it('closes the sandbox a minute after they are closed', async () => {
+      const { runtime, opened, set } = setUp();
+
+      set(ID, 1);
+      runtime.openDevTools(ID);
+      await settle();
+      opened[0].events.message({ type: 'ready' });
+      opened[0].events.devToolsClosed();
+      await vi.advanceTimersByTimeAsync(59_999);
+
+      expect(opened[0].closed).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(opened[0].closed).toBe(true);
+    });
+
+    it('shows them on the sandbox a run opened, and keeps the sandbox open past its minute with no run', async () => {
+      const { runtime, opened, sandbox } = await running();
+
+      runtime.openDevTools(ID);
+      sandbox.events.message({ type: 'returned', run: 1 });
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(opened).toHaveLength(1);
+      expect(sandbox.devToolsShown).toBe(1);
+      expect(sandbox.closed).toBe(false);
+    });
+
+    it('shows them on a sandbox still opening once it is open', async () => {
+      const { runtime, opened, set } = setUp();
+
+      set(ID, 1);
+      runtime.start(ID, URL);
+      runtime.openDevTools(ID);
+      await settle();
+
+      expect(opened).toHaveLength(1);
+      expect(opened[0].devTools).toBeUndefined();
+      expect(opened[0].devToolsShown).toBe(1);
+    });
+
+    it("gives the plugin's code no limit to load in while they are open, and ten seconds once they are closed", async () => {
+      const { runtime, opened, set } = setUp();
+
+      set(ID, 1);
+      runtime.start(ID, URL);
+      runtime.openDevTools(ID);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(runtime.runs()[0].status.kind).toBe('running');
+
+      opened[0].events.devToolsClosed();
+      await vi.advanceTimersByTimeAsync(9_999);
+
+      expect(runtime.runs()[0].status.kind).toBe('running');
+
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(runtime.runs()[0].status).toEqual({ kind: 'stopped', reason: 'timed-out' });
+      expect(opened[0].closed).toBe(true);
+    });
+
+    it("keeps open, while they are open, a sandbox the plugin's code failed to load in, failing every run in it", async () => {
+      const { runtime, opened, set } = setUp();
+      const error = { name: 'SyntaxError', message: 'Unexpected token' };
+
+      set(ID, 1);
+      runtime.openDevTools(ID);
+      runtime.start(ID, URL);
+      await settle();
+      opened[0].events.message({ type: 'load-failed', error });
+
+      expect(runtime.runs()[0].status).toEqual({ kind: 'failed', error });
+      expect(opened[0].closed).toBe(false);
+
+      runtime.start(ID, URL);
+      await settle();
+
+      expect(runtime.runs()[0].status).toEqual({ kind: 'failed', error });
+      expect(opened).toHaveLength(1);
+
+      opened[0].events.devToolsClosed();
+
+      expect(opened[0].closed).toBe(true);
+    });
+
+    it('opens the next sandbox of a plugin read again with them, leaving the focus where it is', async () => {
+      const { runtime, opened, sandbox, set } = await running();
+
+      runtime.openDevTools(ID);
+      set(ID, 2);
+      await settle();
+
+      expect(runtime.runs()[0].status).toEqual({ kind: 'stopped', reason: 'changed' });
+      expect(sandbox.closed).toBe(true);
+      expect(opened).toHaveLength(2);
+      expect(opened[1].devTools).toEqual({ activate: false });
+
+      sandbox.events.devToolsClosed();
+      opened[1].events.message({ type: 'ready' });
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(opened[1].closed).toBe(false);
+    });
+
+    it.each([
+      ['may no longer run', undefined, 'folder'],
+      ['is loaded from an archive now', 2, 'archive'],
+    ] as const)('closes them, and forgets them, once their plugin %s', async (_case, revision, source) => {
+      const { runtime, opened, sandbox, set } = await running();
+
+      runtime.openDevTools(ID);
+      set(ID, revision, source);
+      await settle();
+      set(ID, 3);
+      await settle();
+
+      expect(sandbox.closed).toBe(true);
+      expect(opened).toHaveLength(1);
+    });
+
+    it('forgets them once their sandbox goes away', async () => {
+      const { runtime, opened, sandbox, set } = await running();
+
+      runtime.openDevTools(ID);
+      sandbox.events.gone();
+      set(ID, 2);
+      await settle();
+
+      expect(opened).toHaveLength(1);
     });
   });
 });

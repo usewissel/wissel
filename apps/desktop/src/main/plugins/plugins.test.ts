@@ -635,7 +635,13 @@ describe('loadPlugins', () => {
     const runnable = plugins.runnable(ID);
     const code = await runnable?.files.read('plugin.js');
 
-    expect(runnable).toMatchObject({ id: ID, revision: 1, main: 'plugin.js', sites: ['archive.org'] });
+    expect(runnable).toMatchObject({
+      id: ID,
+      revision: 1,
+      source: 'folder',
+      main: 'plugin.js',
+      sites: ['archive.org'],
+    });
     expect(code?.ok && new TextDecoder().decode(code.bytes)).toBe('export default {};');
 
     await plugins.setEnabled(ID, false);
@@ -659,6 +665,18 @@ describe('loadPlugins', () => {
 
     expect(plugins.runnable(ID)).toMatchObject({ revision: 4 });
     expect((await open({ appVersion: '0.2.0' })).runnable(ID)).toBeUndefined();
+  });
+
+  it('tells whether a plugin to run is loaded from a folder or from a copy of an archive', async () => {
+    const plugins = await setUp().open();
+
+    await install(plugins, plugins.reviewFolder(await writeFolder('plugin')));
+
+    expect(plugins.runnable(ID)).toMatchObject({ source: 'folder' });
+
+    await install(plugins, plugins.reviewArchive(await writeArchive('archive.wissel')));
+
+    expect(plugins.runnable(ID)).toMatchObject({ source: 'archive' });
   });
 
   it("gives the settings of a plugin whose files pass the check, switched on or off, with their texts in the user's language", async () => {

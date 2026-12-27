@@ -1,6 +1,7 @@
 import { isHostError } from '@wissel/sdk';
 import type { Context } from '@wissel/sdk';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MockInstance } from 'vitest';
 
 import type { HostMessage, SandboxMessage } from '../shared/sandbox/messages';
 
@@ -11,7 +12,16 @@ const URL = 'https://archive.org/details/film';
 
 const ports: MessagePort[] = [];
 
+/** The sandbox's console, which takes what the loader logs there in place of the test's output. */
+let consoleError: MockInstance<typeof console.error>;
+
+beforeEach(() => {
+  consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
+
   for (const port of ports.splice(0)) {
     port.close();
   }
@@ -120,6 +130,22 @@ describe('startSandbox', () => {
       error: { name: 'RangeError', message: 'No such film' },
     });
     expect(await sandbox.next()).toEqual({ type: 'threw', run: 2, error: { name: 'Error', message: 'No film' } });
+  });
+
+  it("logs to the sandbox's console what kept the plugin's code from loading, and what handle threw", async () => {
+    const loadError = new SyntaxError('Unexpected token');
+    const handleError = new RangeError('No such film');
+    const broken = started(undefined, () => Promise.reject(loadError));
+    const sandbox = await ready(() => Promise.reject(handleError));
+
+    await broken.next();
+    sandbox.send({ type: 'run', run: 1, url: URL });
+    await sandbox.next();
+
+    expect(consoleError.mock.calls).toEqual([
+      ["The plugin's code could not be loaded:", loadError],
+      ['handle threw:', handleError],
+    ]);
   });
 
   it("carries the run's calls and progress to the host, and resolves a call with the host's answer", async () => {

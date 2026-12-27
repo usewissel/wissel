@@ -62,7 +62,9 @@ const plugins: Pick<Plugins, 'runnable' | 'onChange'> = {
   runnable(id) {
     const declared = sites.get(id);
 
-    return declared && { id, revision: 1, main: 'plugin.js', files: {} as PluginFiles, sites: declared };
+    return (
+      declared && { id, revision: 1, source: 'archive', main: 'plugin.js', files: {} as PluginFiles, sites: declared }
+    );
   },
   onChange(listener) {
     pluginListeners.push(listener);

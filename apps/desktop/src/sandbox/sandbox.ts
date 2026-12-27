@@ -22,6 +22,7 @@ interface PendingCall {
  * plugin's `handle` for every run the main process asks for, with a context whose calls travel over the port, and
  * tells how each run ended. Once a run is over, its signal is aborted, so that work the plugin left running stops. A
  * run the main process cancels has its signal aborted, and its calls still waiting for an answer rejected, at once.
+ * What kept the code from loading, and what `handle` threw, also go to the sandbox's console, which its DevTools show.
  */
 export async function startSandbox(port: MessagePort, entry: string, importModule: ImportModule): Promise<void> {
   const pending = new Map<number, PendingCall>();
@@ -37,6 +38,7 @@ export async function startSandbox(port: MessagePort, entry: string, importModul
     plugin = await loadPlugin(entry, importModule);
   } catch (error) {
     post({ type: 'load-failed', error: thrown(error) });
+    console.error("The plugin's code could not be loaded:", error);
 
     return;
   }
@@ -83,6 +85,7 @@ export async function startSandbox(port: MessagePort, entry: string, importModul
       post({ type: 'returned', run });
     } catch (error) {
       post({ type: 'threw', run, error: thrown(error) });
+      console.error('handle threw:', error);
     } finally {
       controllers.delete(run);
       controller.abort();

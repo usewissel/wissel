@@ -100,6 +100,11 @@ export const calls = {
   /** Lets go of the plugin's last run, once it is over. */
   'runs:dismiss': { args: pluginIdSchema, result: z.void() },
   /**
+   * Shows the DevTools of the sandbox of the plugin loaded from a folder, opening the sandbox if it has none; refused
+   * while the plugin may not run.
+   */
+  'runs:devtools': { args: pluginIdSchema, result: z.void() },
+  /**
    * Answers the open picker with the option the user chose, remembering it under the picker's question or forgetting
    * what is remembered there, or closes the picker with `null`. A picker no longer open is let be.
    */
