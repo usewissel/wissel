@@ -48,6 +48,7 @@
         "title": "Settings of {{name}}",
         "reset": "Reset to defaults",
         "done": "Done",
+        "notSaved": "Some values are not saved. Correct them, or close again to keep the settings as they were.",
         "invalid": {
           "text": "Enter at most {{max}} characters.",
           "number": "Enter a number.",

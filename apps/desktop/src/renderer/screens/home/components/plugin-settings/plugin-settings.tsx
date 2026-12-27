@@ -20,8 +20,10 @@ interface PluginSettingsProps {
 /**
  * A dialog with the settings form of a plugin, drawn from its manifest and its locale files, which saves each value as
  * the user gives it: a toggle or a choice as it changes, a text or a number as its field loses the focus, the user
- * presses Enter or closes the form. A value the setting does not take is told at its field and not saved. The form is
- * read again whenever the plugin's files are, and closes once the plugin has no form to draw.
+ * presses Enter or closes the form. A value the setting does not take is told at its field and not saved, and closing
+ * the form waits for the texts being edited to be saved: one not saved keeps the form open, telling so, and closing it
+ * again with the same texts leaves them unsaved. The form is read again whenever the plugin's files are, and closes
+ * once the plugin has no form to draw.
  */
 export function PluginSettings({ id, onClose }: PluginSettingsProps) {
   const { t } = useTranslation();
@@ -31,10 +33,22 @@ export function PluginSettings({ id, onClose }: PluginSettingsProps) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [invalid, setInvalid] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
+  /** The texts being edited that the last closing of the form did not get saved, by field. */
+  const [unsaved, setUnsaved] = useState<ReadonlyMap<string, string> | null>(null);
   const name = plugin?.details?.name ?? id;
+  const stopped = unsaved !== null && sameDrafts(unsaved, drafts);
 
-  /** Saves `value` for the field `key`, and tells at the field when its setting does not take it. */
-  async function save(key: string, value: SettingsField['value']) {
+  /** Lets go of the text being edited in the field `key`, saved or with nothing left to save it for. */
+  function settle(key: string) {
+    setDrafts((shown) => withoutDraft(shown, key));
+    setInvalid((shown) => withoutKey(shown, key));
+  }
+
+  /**
+   * Saves `value` for the field `key`, and tells at the field when its setting does not take it. Resolves with whether
+   * the value is saved, or has no setting left to save it for.
+   */
+  async function save(key: string, value: SettingsField['value']): Promise<boolean> {
     setError(null);
 
     try {
@@ -42,42 +56,63 @@ export function PluginSettings({ id, onClose }: PluginSettingsProps) {
 
       if (outcome === 'saved') {
         form.show(key, value);
-        setDrafts((shown) => withoutDraft(shown, key));
-        setInvalid((shown) => withoutKey(shown, key));
-      } else {
-        if (outcome === 'invalid') {
-          setInvalid((shown) => new Set(shown).add(key));
-        }
+        settle(key);
 
-        form.reload();
+        return true;
       }
+
+      form.reload();
+
+      if (outcome === 'invalid') {
+        setInvalid((shown) => new Set(shown).add(key));
+
+        return false;
+      }
+
+      settle(key);
+
+      return true;
     } catch (cause) {
       setError(failureMessage(cause));
+
+      return false;
     }
   }
 
   /**
    * Saves the text being edited in the field `key`, unless it is the value saved; a number field whose text holds no
-   * finite number is told invalid without asking the main process.
+   * finite number is told invalid without asking the main process. Resolves with whether the text is saved, is the
+   * value saved already, or has no field left to save it for.
    */
-  async function commit(key: string) {
+  async function commit(key: string): Promise<boolean> {
     const field = form.fields?.find((candidate) => candidate.key === key);
     const draft = drafts.get(key);
 
-    if (field === undefined || draft === undefined) {
-      return;
+    if (draft === undefined) {
+      return true;
+    }
+
+    if (field === undefined) {
+      settle(key);
+
+      return true;
     }
 
     const value = field.type === 'number' ? numberOf(draft) : draft;
 
     if (typeof value === 'number' && !Number.isFinite(value)) {
       setInvalid((shown) => new Set(shown).add(key));
-    } else if (value === field.value) {
-      setDrafts((shown) => withoutDraft(shown, key));
-      setInvalid((shown) => withoutKey(shown, key));
-    } else {
-      await save(key, value);
+
+      return false;
     }
+
+    if (value === field.value) {
+      settle(key);
+
+      return true;
+    }
+
+    return await save(key, value);
   }
 
   async function reset() {
@@ -93,18 +128,31 @@ export function PluginSettings({ id, onClose }: PluginSettingsProps) {
     }
   }
 
-  function close() {
-    for (const key of drafts.keys()) {
-      void commit(key);
+  /**
+   * Closes the form once every text being edited is saved. A text not saved keeps it open, unless the last closing
+   * stopped on the same texts, which closing again leaves unsaved.
+   */
+  async function close() {
+    if (stopped) {
+      onClose();
+
+      return;
     }
 
-    onClose();
+    const keys = [...drafts.keys()];
+    const saved = await Promise.all(keys.map((key) => commit(key)));
+
+    if (saved.every(Boolean)) {
+      onClose();
+    } else {
+      setUnsaved(new Map(keys.flatMap((key, index) => (saved[index] ? [] : [[key, drafts.get(key) ?? '']]))));
+    }
   }
 
   const shownError = error ?? form.error;
 
   return (
-    <Modal className={classes.dialog} aria-labelledby={headingId} onClose={close}>
+    <Modal className={classes.dialog} aria-labelledby={headingId} onClose={() => void close()}>
       <header className={classes.header}>
         {plugin?.details ? (
           <img className={classes.icon} src={pluginIconUrl(id, plugin.revision)} alt="" />
@@ -132,6 +180,11 @@ export function PluginSettings({ id, onClose }: PluginSettingsProps) {
           }}
         />
       ))}
+      {stopped && (
+        <Text size="s" color="warning">
+          {t('home.plugins.settings.notSaved')}
+        </Text>
+      )}
       {shownError !== null && (
         <Text size="s" color="danger">
           {t('home.plugins.failed', { message: shownError })}
@@ -141,7 +194,7 @@ export function PluginSettings({ id, onClose }: PluginSettingsProps) {
         <Button variant="ghost" color="secondary" onClick={() => void reset()}>
           {t('home.plugins.settings.reset')}
         </Button>
-        <Button onClick={close}>{t('home.plugins.settings.done')}</Button>
+        <Button onClick={() => void close()}>{t('home.plugins.settings.done')}</Button>
       </footer>
     </Modal>
   );
@@ -150,6 +203,11 @@ export function PluginSettings({ id, onClose }: PluginSettingsProps) {
 /** The number the text of a number field holds, or `NaN` if it holds none. */
 function numberOf(text: string): number {
   return text.trim() === '' ? NaN : Number(text);
+}
+
+/** Whether `a` and `b` hold the same texts for the same fields. */
+function sameDrafts(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  return a.size === b.size && [...a].every(([key, text]) => b.get(key) === text);
 }
 
 function withoutDraft(drafts: ReadonlyMap<string, string>, key: string): ReadonlyMap<string, string> {
