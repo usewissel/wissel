@@ -9,6 +9,7 @@ import { loadPlugins } from './plugins';
 import { createPostprocess } from './postprocess';
 import { createRuntime, createSandboxOpener, sandboxScheme } from './runtime';
 import { createPluginSessions } from './sessions';
+import { createPluginStorage, createSettings } from './settings';
 import { openDatabase } from './storage';
 import {
   createHostWindow,
@@ -73,6 +74,8 @@ if (!app.requestSingleInstanceLock()) {
         image: (plugin, url, signal) => sessions.image(plugin, url, signal),
         attention: requestAttention,
       });
+      const settings = createSettings({ database, plugins });
+      const pluginStorage = createPluginStorage({ database });
       const runtime = createRuntime({
         plugins,
         openSandbox: createSandboxOpener((id) => plugins.runnable(id)?.files),
@@ -84,6 +87,12 @@ if (!app.requestSingleInstanceLock()) {
           'downloads.downloaded': (keys, { plugin }) =>
             Promise.resolve().then(() => downloads.downloaded(plugin, keys)),
           'files.write': ({ path, content }, { plugin, signal }) => downloads.write(plugin, path, content, signal),
+          'storage.get': (key, { plugin }) => Promise.resolve().then(() => pluginStorage.get(plugin, key)),
+          'storage.set': ({ key, value }, { plugin }) =>
+            Promise.resolve().then(() => pluginStorage.set(plugin, key, value)),
+          'storage.delete': (key, { plugin }) => Promise.resolve().then(() => pluginStorage.delete(plugin, key)),
+          'storage.keys': (_args, { plugin }) => Promise.resolve().then(() => pluginStorage.keys(plugin)),
+          'settings.get': (_args, { plugin }) => Promise.resolve().then(() => settings.values(plugin)),
         },
       });
 
