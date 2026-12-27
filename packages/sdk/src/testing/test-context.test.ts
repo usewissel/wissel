@@ -116,6 +116,27 @@ describe('createTestContext', () => {
     await expect(test.ctx.settings.get()).resolves.toEqual({ quality: 'best', metadata: false });
   });
 
+  it('refuses to be made with a value of a setting the manifest does not declare', () => {
+    expect(() => createTestContext({ manifest, settings: { speed: 2 } })).toThrow(
+      'The test gave a value of speed, but the manifest declares no such setting'
+    );
+  });
+
+  it('refuses to be made with a value its setting does not take, as the host never hands one', () => {
+    expect(() => createTestContext({ manifest, settings: { quality: 'worst' } })).toThrow(
+      'The test gave quality the value "worst", which its setting does not take'
+    );
+    expect(() => createTestContext({ manifest, settings: { metadata: 'yes' } })).toThrow(
+      'The test gave metadata the value "yes", which its setting does not take'
+    );
+  });
+
+  it('takes any values of settings without a manifest', async () => {
+    const test = createTestContext({ settings: { speed: 2 } });
+
+    await expect(test.ctx.settings.get()).resolves.toEqual({ speed: 2 });
+  });
+
   it('stops where the user dismisses the picker', async () => {
     const test = createTestContext<Settings>({
       manifest,

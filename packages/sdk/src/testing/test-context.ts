@@ -15,6 +15,7 @@ import type { JsonValue } from '../schemas/context/storage.js';
 import type { ChoiceOption, ChooseRequestData } from '../schemas/context/ui.js';
 import { manifestSchema } from '../schemas/manifest/manifest.js';
 import type { Manifest, ManifestInput } from '../schemas/manifest/manifest.js';
+import { settingValueSchema } from '../schemas/manifest/settings.js';
 import type { SettingsValues } from '../schemas/manifest/settings.js';
 
 /** A test's answer to a request: a `200` with an empty body, at the address requested, unless it says otherwise. */
@@ -33,7 +34,10 @@ export interface TestContextOptions<S> {
    */
   manifest?: ManifestInput;
 
-  /** Values of settings, over the defaults the manifest declares. */
+  /**
+   * Values of settings, over the defaults the manifest declares. With a manifest, each names one of its settings and
+   * is a value that setting takes, as every value the host hands a plugin is; otherwise the context is not made.
+   */
   settings?: Partial<S>;
 
   /** What the plugin's storage holds when the call starts. */
@@ -94,6 +98,9 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
   options: TestContextOptions<S> = {}
 ): TestContext<S> {
   const manifest = options.manifest === undefined ? undefined : manifestSchema.parse(options.manifest);
+
+  checkSettings(manifest, options.settings);
+
   const controller = new AbortController();
   const { signal } = controller;
   const downloaded = new Set(options.downloaded);
@@ -272,6 +279,25 @@ function parse<Name extends ContextCallName>(name: Name, args: unknown): Context
   }
 
   return parsed.call.args as ContextCallArgs<Name>;
+}
+
+/** Throws if `values` gives a value of a setting `manifest` does not declare, or one its setting does not take. */
+function checkSettings(manifest: Manifest | undefined, values: object | undefined): void {
+  if (manifest === undefined || values === undefined) {
+    return;
+  }
+
+  for (const [key, value] of Object.entries(values)) {
+    const setting = manifest.settings.find((candidate) => candidate.key === key);
+
+    if (setting === undefined) {
+      throw new Error(`The test gave a value of ${key}, but the manifest declares no such setting`);
+    }
+
+    if (!settingValueSchema(setting).safeParse(value).success) {
+      throw new Error(`The test gave ${key} the value ${JSON.stringify(value)}, which its setting does not take`);
+    }
+  }
 }
 
 function checkSite(manifest: Manifest | undefined, call: string, url: string): void {
