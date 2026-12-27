@@ -5,6 +5,8 @@ export { toHttpResponse } from './plugin/http-response.js';
 export type { HttpResponse } from './plugin/http-response.js';
 export { safeFileName } from './rules/paths.js';
 export { definePlugin } from './plugin/plugin.js';
+export { defineSettings } from './plugin/settings.js';
+export type { SettingDefinition, SettingsDefinition, SettingsValuesOf, SettingText } from './plugin/settings.js';
 export type {
   ChooseRequest,
   Context,
