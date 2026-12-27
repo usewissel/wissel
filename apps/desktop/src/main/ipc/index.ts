@@ -5,6 +5,7 @@ import type { Matching } from '../matching';
 import type { Picker } from '../picker';
 import type { Plugins } from '../plugins';
 import type { Runtime } from '../runtime';
+import type { Settings } from '../settings';
 import { hostWebContents, isHostFrame } from '../window';
 
 import { handleCall } from './calls';
@@ -16,6 +17,7 @@ import { handlePickerCalls, mirrorPickers } from './pickers';
 import { handlePluginCalls, mirrorPlugins } from './plugins';
 import { revealFile } from './reveal';
 import { handleRunCalls, mirrorRuns } from './runs';
+import { handleSettingsCalls } from './settings';
 
 /** The modules of the main process whose state the interface mirrors and whose calls it makes. */
 interface IpcModules {
@@ -24,13 +26,14 @@ interface IpcModules {
   runtime: Runtime;
   picker: Picker;
   downloads: Downloads;
+  settings: Settings;
 }
 
 /**
  * Registers the calls of the host interface and starts the state it mirrors, whose changes go to the host window
  * alone. Called once, when the app is ready.
  */
-export function registerIpc({ plugins, matching, runtime, picker, downloads }: IpcModules): void {
+export function registerIpc({ plugins, matching, runtime, picker, downloads, settings }: IpcModules): void {
   const mirror = createMirror(
     {
       app: { name: app.getName(), version: app.getVersion() },
@@ -55,4 +58,5 @@ export function registerIpc({ plugins, matching, runtime, picker, downloads }: I
   handleRunCalls(ipcMain, isHostFrame, runtime, matching);
   handlePickerCalls(ipcMain, isHostFrame, picker);
   handleDownloadCalls(ipcMain, isHostFrame, downloads, revealFile);
+  handleSettingsCalls(ipcMain, isHostFrame, settings);
 }

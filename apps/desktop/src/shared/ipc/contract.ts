@@ -11,6 +11,7 @@ import { isWebLink, MAX_LINK_LENGTH } from './links';
 import { openPickerSchema, rememberedChoiceSchema } from './pickers';
 import { installedPluginSchema, reviewOutcomeSchema } from './plugins';
 import { runSchema } from './runs';
+import { settingsFieldSchema, settingValueSchema } from './settings';
 
 const revisionSchema = z.number().int().nonnegative();
 
@@ -125,6 +126,21 @@ export const calls = {
   'downloads:retry': { args: downloadItemSchema, result: z.enum(['queued', 'unavailable']) },
   /** Shows the saved file of the finished item in the system's file manager; `missing` if it is no longer there. */
   'downloads:reveal': { args: downloadItemSchema, result: z.enum(['shown', 'missing']) },
+  /**
+   * The fields of the settings form of the installed plugin, with their current values, or `null` while its files do
+   * not pass the check or declare no settings.
+   */
+  'settings:form': { args: pluginIdSchema, result: z.array(settingsFieldSchema).nullable() },
+  /**
+   * Saves the value of the plugin's setting: `saved`; `invalid` when the setting does not take the value; `unavailable`
+   * when the plugin's files do not pass the check or no longer declare the setting.
+   */
+  'settings:set': {
+    args: z.strictObject({ id: z.string(), key: z.string(), value: settingValueSchema }),
+    result: z.enum(['saved', 'invalid', 'unavailable']),
+  },
+  /** Deletes every value saved for the plugin's settings, which then have their defaults. */
+  'settings:reset': { args: pluginIdSchema, result: z.void() },
 } satisfies Record<string, { args: z.ZodType; result: z.ZodType }>;
 
 /** The events the main process sends to the interface: the schema of each event's payload. */
