@@ -7,7 +7,7 @@ import { downloadRequestSchema, itemKeysSchema } from './downloads.js';
 import { fileWriteSchema } from './files.js';
 import { httpRequestSchema, httpResponseSchema } from './http.js';
 import { progressSchema } from './progress.js';
-import { jsonValueSchema, storageKeySchema } from './storage.js';
+import { jsonValueSchema, storageKeySchema, storageValueSchema } from './storage.js';
 import { chooseRequestSchema, chooseResultSchema } from './ui.js';
 
 /**
@@ -23,7 +23,7 @@ export const contextCalls = {
   'downloads.downloaded': { args: itemKeysSchema, result: itemKeysSchema },
   'files.write': { args: fileWriteSchema, result: z.void() },
   'storage.get': { args: storageKeySchema, result: jsonValueSchema.optional() },
-  'storage.set': { args: z.strictObject({ key: storageKeySchema, value: jsonValueSchema }), result: z.void() },
+  'storage.set': { args: z.strictObject({ key: storageKeySchema, value: storageValueSchema }), result: z.void() },
   'storage.delete': { args: storageKeySchema, result: z.void() },
   'storage.keys': { args: z.undefined(), result: z.array(storageKeySchema) },
   'settings.get': { args: z.undefined(), result: settingsValuesSchema },

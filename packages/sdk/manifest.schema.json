@@ -139,7 +139,8 @@
                 "const": "text"
               },
               "default": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 1000
               }
             },
             "required": [
@@ -177,6 +178,10 @@
               },
               "max": {
                 "type": "number"
+              },
+              "integer": {
+                "default": false,
+                "type": "boolean"
               }
             },
             "required": [
@@ -245,7 +250,7 @@
                   "properties": {
                     "value": {
                       "type": "string",
-                      "minLength": 1
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
                     },
                     "label": {
                       "type": "string",

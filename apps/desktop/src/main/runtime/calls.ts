@@ -32,7 +32,8 @@ const OVER: CallError = { name: 'AbortError', message: 'The run of this call is 
  * Answers `call`, a call of the context from a sandbox, checked before the host does anything with it: a call made
  * with no `run`, since its run is no longer live, is refused as aborted; one that does not parse against the
  * contract's schema as `invalid`; one the host has no handler for in `handlers` as `internal`, not available yet. Only
- * a call that passes all of these reaches its handler, with `run`.
+ * a call that passes all of these reaches its handler, with `run`. Whatever throws on the way, the parse included, is
+ * told as a handler's failure is, so every call is answered.
  */
 export async function answerCall(
   call: CallMessage,
@@ -43,22 +44,22 @@ export async function answerCall(
     return refused(call, OVER);
   }
 
-  const parsed = parseContextCall(call.name, call.args);
-
-  if (!parsed.ok) {
-    return refused(call, { name: 'HostError', ...parsed.error });
-  }
-
-  const { name, args } = parsed.call;
-  const handler = handlers[name] as ((args: unknown, run: CallRun) => Promise<unknown>) | undefined;
-
-  if (handler === undefined) {
-    const message = `ctx.${name} is not available in this version of Wissel yet`;
-
-    return refused(call, { name: 'HostError', code: 'internal', message });
-  }
-
   try {
+    const parsed = parseContextCall(call.name, call.args);
+
+    if (!parsed.ok) {
+      return refused(call, { name: 'HostError', ...parsed.error });
+    }
+
+    const { name, args } = parsed.call;
+    const handler = handlers[name] as ((args: unknown, run: CallRun) => Promise<unknown>) | undefined;
+
+    if (handler === undefined) {
+      const message = `ctx.${name} is not available in this version of Wissel yet`;
+
+      return refused(call, { name: 'HostError', code: 'internal', message });
+    }
+
     return { type: 'result', call: call.call, ok: true, value: await handler(args, run) };
   } catch (error) {
     if (run.signal.aborted) {
@@ -71,7 +72,7 @@ export async function answerCall(
       return refused(call, { name: 'HostError', code, message, ...(issues && { issues }) });
     }
 
-    return refused(call, { name: 'HostError', code: 'internal', message: `ctx.${name} failed in the host` });
+    return refused(call, { name: 'HostError', code: 'internal', message: `ctx.${call.name} failed in the host` });
   }
 }
 

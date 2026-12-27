@@ -31,6 +31,8 @@ export const installedPluginSchema = z.object({
     z.object({ kind: z.literal('incompatible'), apiVersion: z.string() }),
     z.object({ kind: z.literal('invalid'), problems: z.array(problemSchema) }),
   ]),
+  /** Whether the plugin's files declare settings, which they do only while they pass the check. */
+  hasSettings: z.boolean(),
   /** A number that grows whenever the plugin's files are read again, and never repeats for an id while the app runs. */
   revision: z.number().int().nonnegative(),
 });

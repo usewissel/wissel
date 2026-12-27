@@ -18,26 +18,26 @@ interface PluginCardProps {
   url: string | null;
   /** Shows the plugin held for review again when it asks for access the user has not granted. */
   onReview: (outcome: ShownOutcome) => void;
+  /** Opens the settings form of the plugin `id`. */
+  onSettings: (id: string) => void;
 }
 
 /**
  * An installed plugin: its icon, name, description and version while its files pass the check, its id otherwise; its
  * state, running included; the answers the user asked its picker to remember, each of which can be forgotten; and the
  * actions on it: opening the link in the field with it while it is switched on and ready, switching it on or off,
- * reviewing the access it asks for, removing it.
+ * opening its settings while its files pass the check and declare some, reviewing the access it asks for, removing it.
  */
-export function PluginCard({ plugin, url, onReview }: PluginCardProps) {
+export function PluginCard({ plugin, url, onReview, onSettings }: PluginCardProps) {
   const { t } = useTranslation();
   const appVersion = useHostStore((state) => state.app.version);
   const running = useHostStore((state) =>
     state.runs.some((run) => run.plugin === plugin.id && run.status.kind === 'running')
   );
-  const remembered = useHostStore((state) => state.remembered);
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { id, source, details, status } = plugin;
   const name = details?.name ?? id;
-  const choices = remembered.filter((choice) => choice.plugin === id);
 
   async function run(command: () => Promise<unknown>) {
     setError(null);
@@ -89,25 +89,11 @@ export function PluginCard({ plugin, url, onReview }: PluginCardProps) {
             {source.path}
           </Text>
         )}
-        {choices.length > 0 && (
-          <ul className={classes.remembered} aria-label={t('home.plugins.card.remembered', { name })}>
-            {choices.map(({ rememberAs, label }) => (
-              <li key={rememberAs} className={classes.choice}>
-                <Text tag="span" size="s" color="secondary" dir="auto">
-                  {t('home.plugins.card.rememberedChoice', { label })}
-                </Text>
-                <Button
-                  size="s"
-                  variant="ghost"
-                  color="secondary"
-                  aria-label={t('home.plugins.card.forgetLabel', { label })}
-                  onClick={() => void run(() => client.invoke('pickers:forget', { id, rememberAs }))}>
-                  {t('home.plugins.card.forget')}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <RememberedChoices
+          id={id}
+          name={name}
+          onForget={(rememberAs) => void run(() => client.invoke('pickers:forget', { id, rememberAs }))}
+        />
         {status.kind === 'needs-consent' && (
           <div className={classes.consent}>
             <Text size="s" color="warning">
@@ -154,6 +140,16 @@ export function PluginCard({ plugin, url, onReview }: PluginCardProps) {
             void run(() => client.invoke('plugins:set-enabled', { id, enabled }));
           }}
         />
+        {plugin.hasSettings && (
+          <Button
+            size="s"
+            variant="ghost"
+            color="secondary"
+            aria-label={t('home.plugins.card.settingsLabel', { name })}
+            onClick={() => onSettings(id)}>
+            {t('home.plugins.card.settings')}
+          </Button>
+        )}
         <Button size="s" variant="ghost" color="danger" onClick={() => setRemoving(true)}>
           {t('home.plugins.card.remove')}
         </Button>
@@ -167,6 +163,44 @@ export function PluginCard({ plugin, url, onReview }: PluginCardProps) {
         />
       )}
     </article>
+  );
+}
+
+interface RememberedChoicesProps {
+  id: string;
+  name: string;
+  /** Forgets the answer remembered under the question `rememberAs`. */
+  onForget: (rememberAs: string) => void;
+}
+
+/** The answers the user asked the picker to remember for the plugin `id`, each of which can be forgotten. */
+function RememberedChoices({ id, name, onForget }: RememberedChoicesProps) {
+  const { t } = useTranslation();
+  const remembered = useHostStore((state) => state.remembered);
+  const choices = remembered.filter((choice) => choice.plugin === id);
+
+  if (choices.length === 0) {
+    return null;
+  }
+
+  return (
+    <ul className={classes.remembered} aria-label={t('home.plugins.card.remembered', { name })}>
+      {choices.map(({ rememberAs, label }) => (
+        <li key={rememberAs} className={classes.choice}>
+          <Text tag="span" size="s" color="secondary" dir="auto">
+            {t('home.plugins.card.rememberedChoice', { label })}
+          </Text>
+          <Button
+            size="s"
+            variant="ghost"
+            color="secondary"
+            aria-label={t('home.plugins.card.forgetLabel', { label })}
+            onClick={() => onForget(rememberAs)}>
+            {t('home.plugins.card.forget')}
+          </Button>
+        </li>
+      ))}
+    </ul>
   );
 }
 

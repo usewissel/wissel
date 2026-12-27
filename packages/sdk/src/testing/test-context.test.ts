@@ -5,6 +5,8 @@ import { definePlugin } from '../plugin/plugin.js';
 import { safeFileName } from '../rules/paths.js';
 import { MAX_QUEUED_DOWNLOADS } from '../schemas/context/downloads.js';
 import { MAX_HTTP_BODY_BYTES } from '../schemas/context/http.js';
+import { MAX_STORAGE_KEYS, MAX_STORAGE_VALUE_BYTES } from '../schemas/context/storage.js';
+import type { JsonValue } from '../schemas/context/storage.js';
 import type { ManifestInput } from '../schemas/manifest/manifest.js';
 
 import { createTestContext } from './test-context.js';
@@ -68,6 +70,16 @@ const plugin = definePlugin<Settings>({
   },
 });
 
+/**
+ * `count` values of storage under keys of 2 bytes, each taking 1 MiB less one byte with its key: ten of them leave
+ * 10 bytes of the 10 MiB the host keeps for a plugin.
+ */
+function nearlyFull(count: number): Record<string, JsonValue> {
+  return Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [`b${index}`, 'x'.repeat(MAX_STORAGE_VALUE_BYTES - 5)])
+  );
+}
+
 const metadata = {
   title: 'A film: the cut',
   files: [
@@ -114,6 +126,27 @@ describe('createTestContext', () => {
     const test = createTestContext<Settings>({ manifest, settings: { metadata: false } });
 
     await expect(test.ctx.settings.get()).resolves.toEqual({ quality: 'best', metadata: false });
+  });
+
+  it('refuses to be made with a value of a setting the manifest does not declare', () => {
+    expect(() => createTestContext({ manifest, settings: { speed: 2 } })).toThrow(
+      'The test gave a value of speed, but the manifest declares no such setting'
+    );
+  });
+
+  it('refuses to be made with a value its setting does not take, as the host never hands one', () => {
+    expect(() => createTestContext({ manifest, settings: { quality: 'worst' } })).toThrow(
+      'The test gave quality the value "worst", which its setting does not take'
+    );
+    expect(() => createTestContext({ manifest, settings: { metadata: 'yes' } })).toThrow(
+      'The test gave metadata the value "yes", which its setting does not take'
+    );
+  });
+
+  it('takes any values of settings without a manifest', async () => {
+    const test = createTestContext({ settings: { speed: 2 } });
+
+    await expect(test.ctx.settings.get()).resolves.toEqual({ speed: 2 });
   });
 
   it('stops where the user dismisses the picker', async () => {
@@ -183,6 +216,32 @@ describe('createTestContext', () => {
     await test.ctx.storage.delete('offered');
 
     await expect(test.ctx.storage.keys()).resolves.toEqual([]);
+  });
+
+  it('refuses to be made with a value of storage ctx.storage.set would not keep', () => {
+    const refused =
+      /^The test starts the storage with a value ctx\.storage\.set would not keep: ctx\.storage\.set was refused/;
+
+    expect(() => createTestContext({ storage: { '': 0 } })).toThrow(refused);
+    expect(() => createTestContext({ storage: { when: new Date(0) as never } })).toThrow(refused);
+    expect(() => createTestContext({ storage: { big: 'x'.repeat(MAX_STORAGE_VALUE_BYTES - 1) } })).toThrow(refused);
+  });
+
+  it('refuses to be made with more keys or bytes of storage than the host keeps for a plugin', () => {
+    const keys = Object.fromEntries(Array.from({ length: MAX_STORAGE_KEYS + 1 }, (_, index) => [`${index}`, 0]));
+
+    expect(() => createTestContext({ storage: keys })).toThrow(
+      'The test starts the storage with 10001 keys, and the host keeps 10000 at most'
+    );
+    expect(() => createTestContext({ storage: nearlyFull(11) })).toThrow(
+      /^The test starts the storage with \d+ bytes of keys and values written as JSON, and the host keeps 10 MiB at most$/
+    );
+  });
+
+  it('lists the keys of the storage in the order of their code points, as the host does', async () => {
+    const test = createTestContext({ storage: { b: 0, '😀': 0, '\uffff': 0, a: 0 } });
+
+    await expect(test.ctx.storage.keys()).resolves.toEqual(['a', 'b', '\uffff', '😀']);
   });
 
   it('tells which of the keys asked about were downloaded', async () => {
@@ -302,6 +361,48 @@ describe('createTestContext', () => {
       await expect(test.ctx.storage.set('when', new Date(0) as never)).rejects.toThrow(
         /^ctx\.storage\.set was refused/
       );
+    });
+
+    it('a value of storage under a key past the most keys the storage holds, as too-large', async () => {
+      const storage = Object.fromEntries(Array.from({ length: MAX_STORAGE_KEYS }, (_, index) => [`${index}`, 0]));
+      const full = createTestContext({ storage });
+
+      await full.ctx.storage.set('0', 1);
+      await expect(full.ctx.storage.set('more', 1)).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'too-large',
+        message: "ctx.storage.set was refused: the plugin's storage holds at most 10000 keys",
+      });
+      expect(full.storage.get('0')).toBe(1);
+      expect(full.storage.has('more')).toBe(false);
+    });
+
+    it('a value that would take the storage past 10 MiB, counting the value it replaces, as too-large', async () => {
+      const full = createTestContext({ storage: nearlyFull(10) });
+
+      await full.ctx.storage.set('k', 'abcdefg');
+      await full.ctx.storage.set('k', 'gfedcba');
+      await expect(full.ctx.storage.set('k', 'abcdefgh')).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'too-large',
+        message:
+          "ctx.storage.set was refused: the plugin's storage holds at most 10 MiB of keys and values written as JSON",
+      });
+      expect(full.storage.get('k')).toBe('gfedcba');
+    });
+
+    it('a value of storage nested deeper than 100 levels, as invalid', async () => {
+      let value: JsonValue = 0;
+
+      for (let level = 0; level < 101; level += 1) {
+        value = [value];
+      }
+
+      await expect(test.ctx.storage.set('deep', value)).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'invalid',
+        issues: [{ path: ['value'], message: 'A value nests at most 100 levels of arrays and objects' }],
+      });
     });
 
     it('progress out of range, by throwing where the host would drop it', () => {

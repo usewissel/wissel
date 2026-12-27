@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { parseLink } from '../../../shared/ipc/links';
 import { useHostStore } from '../../state/store';
 
-import { InstallReview, LinkField, PluginCards, PluginInstall, PluginRuns } from './components';
+import { InstallReview, LinkField, PluginCards, PluginInstall, PluginRuns, PluginSettings } from './components';
 import type { ShownOutcome } from './components';
 import { useLinkDrop } from './use-link-drop';
 import { usePluginMatches } from './use-plugin-matches';
@@ -20,6 +20,7 @@ export function HomeScreen({ onLinkDropped }: HomeScreenProps) {
   const { t } = useTranslation();
   const app = useHostStore((state) => state.app);
   const [outcome, setOutcome] = useState<ShownOutcome | null>(null);
+  const [settingsOf, setSettingsOf] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [drops, setDrops] = useState(0);
   const fieldRef = useRef<HTMLInputElement>(null);
@@ -59,11 +60,13 @@ export function HomeScreen({ onLinkDropped }: HomeScreenProps) {
         fitting={matches?.kind === 'plugins' ? matches.ids : null}
         url={matches?.kind === 'plugins' ? url : null}
         onReview={setOutcome}
+        onSettings={setSettingsOf}
       />
       <Text size="xs" color="secondary">
         {t('app.version', { name: app.name, version: app.version })}
       </Text>
       {outcome && <InstallReview outcome={outcome} onClose={() => setOutcome(null)} />}
+      {settingsOf !== null && <PluginSettings key={settingsOf} id={settingsOf} onClose={() => setSettingsOf(null)} />}
     </main>
   );
 }

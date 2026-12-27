@@ -11,10 +11,12 @@ import type { DownloadRequest } from '../schemas/context/downloads.js';
 import { httpResponseSchema, MAX_HTTP_BODY_BYTES } from '../schemas/context/http.js';
 import type { HttpRequest } from '../schemas/context/http.js';
 import type { Progress } from '../schemas/context/progress.js';
+import { MAX_STORAGE_BYTES, MAX_STORAGE_KEYS, storageEntryBytes } from '../schemas/context/storage.js';
 import type { JsonValue } from '../schemas/context/storage.js';
 import type { ChoiceOption, ChooseRequestData } from '../schemas/context/ui.js';
 import { manifestSchema } from '../schemas/manifest/manifest.js';
 import type { Manifest, ManifestInput } from '../schemas/manifest/manifest.js';
+import { settingValueSchema } from '../schemas/manifest/settings.js';
 import type { SettingsValues } from '../schemas/manifest/settings.js';
 
 /** A test's answer to a request: a `200` with an empty body, at the address requested, unless it says otherwise. */
@@ -33,10 +35,17 @@ export interface TestContextOptions<S> {
    */
   manifest?: ManifestInput;
 
-  /** Values of settings, over the defaults the manifest declares. */
+  /**
+   * Values of settings, over the defaults the manifest declares. With a manifest, each names one of its settings and
+   * is a value that setting takes, as every value the host hands a plugin is; otherwise the context is not made.
+   */
   settings?: Partial<S>;
 
-  /** What the plugin's storage holds when the call starts. */
+  /**
+   * What the plugin's storage holds when the call starts. Each entry is one `ctx.storage.set` would keep, and all of
+   * them fit in what the host keeps for a plugin, as the storage of every plugin the host runs does; otherwise the
+   * context is not made.
+   */
   storage?: Record<string, JsonValue>;
 
   /**
@@ -94,6 +103,11 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
   options: TestContextOptions<S> = {}
 ): TestContext<S> {
   const manifest = options.manifest === undefined ? undefined : manifestSchema.parse(options.manifest);
+
+  checkSettings(manifest, options.settings);
+
+  const storage = startingStorage(options.storage);
+
   const controller = new AbortController();
   const { signal } = controller;
   const downloaded = new Set(options.downloaded);
@@ -103,7 +117,7 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
     choices: [],
     downloads: [],
     files: new Map(),
-    storage: new Map(Object.entries(options.storage ?? {})),
+    storage,
     progress: [],
     abort: (reason) => controller.abort(reason),
     ctx: {
@@ -180,6 +194,7 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
           asHostCall(signal, () => {
             const entry = parse('storage.set', { key, value });
 
+            checkStorageRoom(test.storage, entry.key, entry.value);
             test.storage.set(entry.key, entry.value);
           }),
 
@@ -192,7 +207,7 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
           asHostCall(signal, () => {
             parse('storage.keys', undefined);
 
-            return [...test.storage.keys()];
+            return [...test.storage.keys()].sort(byCodePoints);
           }),
       },
 
@@ -272,6 +287,106 @@ function parse<Name extends ContextCallName>(name: Name, args: unknown): Context
   }
 
   return parsed.call.args as ContextCallArgs<Name>;
+}
+
+/**
+ * The storage a test starts with, each entry parsed as `ctx.storage.set` parses it. Throws if an entry does not parse,
+ * or if the entries hold more keys or bytes than the host keeps for a plugin.
+ */
+function startingStorage(entries: Record<string, JsonValue> = {}): Map<string, JsonValue> {
+  const storage = new Map<string, JsonValue>();
+  let bytes = 0;
+
+  for (const [key, value] of Object.entries(entries)) {
+    const parsed = parseContextCall('storage.set', { key, value });
+
+    if (!parsed.ok) {
+      throw new Error(
+        `The test starts the storage with a value ctx.storage.set would not keep: ${parsed.error.message}`
+      );
+    }
+
+    storage.set(parsed.call.args.key, parsed.call.args.value);
+    bytes += storageEntryBytes(parsed.call.args.key, parsed.call.args.value);
+  }
+
+  if (storage.size > MAX_STORAGE_KEYS) {
+    throw new Error(
+      `The test starts the storage with ${storage.size} keys, and the host keeps ${MAX_STORAGE_KEYS} at most`
+    );
+  }
+
+  if (bytes > MAX_STORAGE_BYTES) {
+    throw new Error(
+      `The test starts the storage with ${bytes} bytes of keys and values written as JSON, and the host keeps 10 MiB at most`
+    );
+  }
+
+  return storage;
+}
+
+/** Throws if `values` gives a value of a setting `manifest` does not declare, or one its setting does not take. */
+function checkSettings(manifest: Manifest | undefined, values: object | undefined): void {
+  if (manifest === undefined || values === undefined) {
+    return;
+  }
+
+  for (const [key, value] of Object.entries(values)) {
+    const setting = manifest.settings.find((candidate) => candidate.key === key);
+
+    if (setting === undefined) {
+      throw new Error(`The test gave a value of ${key}, but the manifest declares no such setting`);
+    }
+
+    if (!settingValueSchema(setting).safeParse(value).success) {
+      throw new Error(`The test gave ${key} the value ${JSON.stringify(value)}, which its setting does not take`);
+    }
+  }
+}
+
+/**
+ * Throws the host's refusal if keeping `value` under `key`, in place of the value there, would take `storage` past the
+ * keys or the bytes the host keeps for a plugin.
+ */
+function checkStorageRoom(storage: ReadonlyMap<string, JsonValue>, key: string, value: JsonValue): void {
+  if (!storage.has(key) && storage.size >= MAX_STORAGE_KEYS) {
+    throw createHostError({
+      code: 'too-large',
+      message: `ctx.storage.set was refused: the plugin's storage holds at most ${MAX_STORAGE_KEYS} keys`,
+    });
+  }
+
+  let bytes = storageEntryBytes(key, value);
+
+  for (const [other, kept] of storage) {
+    if (other !== key) {
+      bytes += storageEntryBytes(other, kept);
+    }
+  }
+
+  if (bytes > MAX_STORAGE_BYTES) {
+    throw createHostError({
+      code: 'too-large',
+      message:
+        "ctx.storage.set was refused: the plugin's storage holds at most 10 MiB of keys and values written as JSON",
+    });
+  }
+}
+
+/** Orders `a` and `b` by their code points, as SQLite orders text by its bytes in UTF-8. */
+function byCodePoints(a: string, b: string): number {
+  const left = [...a];
+  const right = [...b];
+
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const difference = (left[index].codePointAt(0) ?? 0) - (right[index].codePointAt(0) ?? 0);
+
+    if (difference !== 0) {
+      return difference;
+    }
+  }
+
+  return left.length - right.length;
 }
 
 function checkSite(manifest: Manifest | undefined, call: string, url: string): void {

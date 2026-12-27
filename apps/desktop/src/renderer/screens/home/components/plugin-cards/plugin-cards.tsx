@@ -14,13 +14,15 @@ interface PluginCardsProps {
   url: string | null;
   /** Shows a plugin held for review again, as one asking for access the user has not granted is. */
   onReview: (outcome: ShownOutcome) => void;
+  /** Opens the settings form of the plugin `id`. */
+  onSettings: (id: string) => void;
 }
 
 /**
  * The installed plugins: with a link in the field, those that fit it, in the order given; with none, every one, in the
  * order they were first installed.
  */
-export function PluginCards({ fitting, url, onReview }: PluginCardsProps) {
+export function PluginCards({ fitting, url, onReview, onSettings }: PluginCardsProps) {
   const { t } = useTranslation();
   const installed = useHostStore((state) => state.plugins);
   const byId = new Map(installed.map((plugin) => [plugin.id, plugin]));
@@ -37,7 +39,7 @@ export function PluginCards({ fitting, url, onReview }: PluginCardsProps) {
   return (
     <section className={classes.cards} aria-label={t('home.plugins.label')}>
       {plugins.map((plugin) => (
-        <PluginCard key={plugin.id} plugin={plugin} url={url} onReview={onReview} />
+        <PluginCard key={plugin.id} plugin={plugin} url={url} onReview={onReview} onSettings={onSettings} />
       ))}
     </section>
   );
