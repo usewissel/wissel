@@ -2,7 +2,7 @@
   "name": "@wissel/sdk",
   "version": "0.1.0",
   "private": true,
-  "description": "The Wissel plugin contract: its types, its schemas and a stand-in context for testing plugins",
+  "description": "The Wissel plugin contract: its types, its schemas, a stand-in context for testing plugins and a build step for their settings",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -27,9 +27,16 @@
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
     },
+    "./build": {
+      "types": "./dist/build/index.d.ts",
+      "default": "./dist/build/index.js"
+    },
     "./manifest.schema.json": "./manifest.schema.json"
   },
   "dependencies": {
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5"
   }
 }
