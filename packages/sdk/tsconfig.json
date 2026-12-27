@@ -8,6 +8,7 @@
     // Modules
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "types": ["node"],
 
     // Interop Constraints
     "verbatimModuleSyntax": true

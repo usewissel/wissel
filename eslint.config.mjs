@@ -94,7 +94,12 @@ export default defineConfig(
   },
   {
     files: ['packages/sdk/src/**'],
-    ignores: ['packages/sdk/src/schemas/**', 'packages/sdk/src/testing/**', 'packages/sdk/src/**/*.test.ts'],
+    ignores: [
+      'packages/sdk/src/build/**',
+      'packages/sdk/src/schemas/**',
+      'packages/sdk/src/testing/**',
+      'packages/sdk/src/**/*.test.ts',
+    ],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -105,6 +110,10 @@ export default defineConfig(
               regex: '^zod(/|$)|(^|/)(schemas|testing)(\\.js$|/)',
               allowTypeImports: true,
               message: 'What a plugin bundles imports zod, the schemas and the stand-in context only as types.',
+            },
+            {
+              regex: '^node:',
+              message: 'What a plugin bundles runs in its sandbox, which has no Node.',
             },
           ],
         },
