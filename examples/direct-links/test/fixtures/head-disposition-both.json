@@ -1,0 +1,14 @@
+{
+  "url": "https://httpbin.org/response-headers?Content-Type=application/pdf&Content-Disposition=attachment%3B%20filename%3D%22report.pdf%22%3B%20filename*%3DUTF-8%27%27%25D0%259E%25D1%2582%25D1%2587%25D1%2591%25D1%2582.pdf",
+  "status": 200,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "*",
+    "access-control-expose-headers": "Retry-After, RateLimit, RateLimit-Policy, WWW-Authenticate",
+    "content-disposition": "attachment; filename=\"report.pdf\"; filename*=UTF-8''%D0%9E%D1%82%D1%87%D1%91%D1%82.pdf",
+    "content-length": "198",
+    "content-type": "application/pdf",
+    "x-content-type-options": "nosniff",
+    "date": "Mon, 28 Dec 2026 12:05:56 GMT"
+  }
+}

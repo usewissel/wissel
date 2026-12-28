@@ -1,0 +1,23 @@
+{
+  "url": "https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd",
+  "status": 200,
+  "headers": {
+    "etag": "\"242194954f133343cacee93353e805ae:1458324924\"",
+    "last-modified": "Fri, 18 Mar 2016 18:15:24 GMT",
+    "server": "AkamaiNetStorage",
+    "cache-control": "max-age=31152276",
+    "date": "Mon, 28 Dec 2026 12:06:00 GMT",
+    "connection": "keep-alive",
+    "akamai-mon-iucid-del": "941106",
+    "content-type": "application/dash+xml",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-embedder-policy": "require-corp",
+    "timing-allow-origin": "*",
+    "access-control-max-age": "86400",
+    "access-control-allow-credentials": "true",
+    "access-control-expose-headers": "Server,range,Date,hdntl,hdnts,Akamai-Mon-Iucid-Ing,Akamai-Mon-Iucid-Del,Akamai-Request-BC,Content-Length,Content-Range,Geo-Info,Quic-Version",
+    "access-control-allow-headers": "origin,range,hdntl,hdnts,accept-encoding,referer,CMCD-Request,CMCD-Object,CMCD-Status,CMCD-Session",
+    "access-control-allow-methods": "GET,POST,OPTIONS",
+    "access-control-allow-origin": "*"
+  }
+}

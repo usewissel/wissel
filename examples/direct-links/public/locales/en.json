@@ -1,0 +1,10 @@
+{
+  "name": "Direct links",
+  "description": "Downloads the file, or the HLS stream, a link leads to straight",
+  "errors.page": "The link leads to a web page, not to a file",
+  "errors.dash": "The link leads to a DASH stream, which Wissel does not download yet",
+  "errors.notFound": "The site has no file at this link: it answered {status}",
+  "errors.status": "The site answered {status} and gave no file",
+  "errors.forbidden": "The link leads to an address the plugin may not reach, such as one in the local network",
+  "errors.network": "The site could not be reached: {reason}"
+}
