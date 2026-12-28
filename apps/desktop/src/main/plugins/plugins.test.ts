@@ -719,6 +719,36 @@ describe('loadPlugins', () => {
     expect(plugins.settings(ID)?.settings).toEqual([]);
   });
 
+  it("gives the texts of a plugin whose files pass the check in the user's language, over those of its default one", async () => {
+    const { watchers, open } = setUp();
+    const plugins = await open({ languages: ['de-DE'] });
+    const folder = await writeFolder('plugin', {
+      'locales/en.json': { ...english, ...englishSettings },
+      'locales/de.json': { ...german, ...germanSettings },
+    });
+
+    expect(plugins.texts(ID)).toBeUndefined();
+
+    await install(plugins, plugins.reviewFolder(folder));
+    await plugins.setEnabled(ID, false);
+
+    expect(plugins.texts(ID)).toEqual({
+      locale: 'de',
+      texts: { ...english, ...englishSettings, ...german, ...germanSettings },
+    });
+    expect((await open({ languages: ['fr-FR'] })).texts(ID)).toEqual({
+      locale: 'en',
+      texts: { ...english, ...englishSettings },
+    });
+
+    const watching = await open();
+
+    await writeFile(join(folder, 'manifest.json'), '{');
+    await watchers.get(folder)?.();
+
+    expect(watching.texts(ID)).toBeUndefined();
+  });
+
   it('tells its listeners of every change, until they stop listening', async () => {
     const plugins = await setUp().open();
     let changes = 0;

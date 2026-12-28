@@ -2,7 +2,7 @@ import { parseContextCall } from '@wissel/sdk/schemas';
 
 import { sandboxMessageSchema } from '../../shared/sandbox/messages';
 import type { SandboxMessage, Thrown } from '../../shared/sandbox/messages';
-import type { Plugins, RunnablePlugin } from '../plugins';
+import type { Plugins, PluginTexts, RunnablePlugin } from '../plugins';
 
 import { answerCall } from './calls';
 import type { CallHandlers } from './calls';
@@ -75,7 +75,7 @@ export interface Runtime {
 }
 
 export interface RuntimeOptions {
-  plugins: Pick<Plugins, 'runnable' | 'onChange'>;
+  plugins: Pick<Plugins, 'runnable' | 'texts' | 'onChange'>;
   openSandbox: OpenSandbox;
   /** The calls of the context the host carries out; every other call is refused as not available yet. */
   handlers: CallHandlers;
@@ -86,6 +86,8 @@ interface RunEntry extends Run {
   id?: number;
   /** Aborts the signal the handlers of the run's calls are given, once the run is cancelled or over. */
   controller: AbortController;
+  /** The plugin's texts, as they read when the run started, which the run's context gives. */
+  texts: PluginTexts;
 }
 
 /** A plugin's sandbox, from being opened until it is closed or gone. */
@@ -346,7 +348,7 @@ export function createRuntime({ plugins, openSandbox, handlers }: RuntimeOptions
     nextRun += 1;
     clearTimeout(slot.idleTimer);
     runs.set(slot.plugin, { ...run, id });
-    slot.sandbox.post({ type: 'run', run: id, url: run.url });
+    slot.sandbox.post({ type: 'run', run: id, url: run.url, ...run.texts });
 
     return true;
   }
@@ -418,8 +420,9 @@ export function createRuntime({ plugins, openSandbox, handlers }: RuntimeOptions
     },
     start(id, url) {
       const runnable = plugins.runnable(id);
+      const texts = plugins.texts(id);
 
-      if (!runnable) {
+      if (!runnable || !texts) {
         throw new Error(`The plugin ${id} may not run`);
       }
 
@@ -433,6 +436,7 @@ export function createRuntime({ plugins, openSandbox, handlers }: RuntimeOptions
         url,
         status: { kind: 'running', progress: null, cancelling: false },
         controller: new AbortController(),
+        texts,
       });
       notify();
 

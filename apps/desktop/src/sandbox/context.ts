@@ -1,16 +1,27 @@
-import { createHostError, toChooseRequestData, toHttpResponse } from '@wissel/sdk';
+import { createHostError, createText, toChooseRequestData, toHttpResponse } from '@wissel/sdk';
 import type { ChoiceOption, ChooseRequest, Context, HttpRequest } from '@wissel/sdk';
 import type { ContextCallName, ContextCallResult } from '@wissel/sdk/schemas';
 
 /** Makes the call `name` of the context with `args`, and resolves with the host's answer or rejects with its refusal. */
 export type HostCall = <Name extends ContextCallName>(name: Name, args: unknown) => Promise<ContextCallResult<Name>>;
 
+/** The plugin's texts the host hands over with a run: their language, and the texts by key. */
+export interface RunTexts {
+  locale: string;
+  texts: Readonly<Record<string, string>>;
+}
+
 /**
  * The context of one run of the plugin's `handle`, over `call` and `progress`, which carry its calls to the host, with
- * `signal` as its signal. What a call carries is as the plugin passed it, for the host to parse, but for the options
- * of the picker, which are cut down to the fields the picker shows.
+ * `signal` as its signal and the plugin's texts in `texts`. What a call carries is as the plugin passed it, for the
+ * host to parse, but for the options of the picker, which are cut down to the fields the picker shows.
  */
-export function createContext(call: HostCall, progress: (progress: unknown) => void, signal: AbortSignal): Context {
+export function createContext(
+  call: HostCall,
+  progress: (progress: unknown) => void,
+  signal: AbortSignal,
+  { locale, texts }: RunTexts
+): Context {
   async function request(httpRequest: HttpRequest) {
     return toHttpResponse(await call('http.request', httpRequest));
   }
@@ -19,6 +30,10 @@ export function createContext(call: HostCall, progress: (progress: unknown) => v
     signal,
 
     progress,
+
+    locale,
+
+    text: createText(texts),
 
     http: {
       request,

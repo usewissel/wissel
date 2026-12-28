@@ -84,6 +84,14 @@ export interface PluginSettings {
   text(ref: string): string;
 }
 
+/** The texts of an installed plugin's locale files in the user's language, as a run of the plugin gets them. */
+export interface PluginTexts {
+  /** The language of the texts: the tag of the locale file the host shows the plugin's name and settings in. */
+  locale: string;
+  /** The texts of that file by key, over those of the plugin's default language, which fill in what it lacks. */
+  texts: Record<string, string>;
+}
+
 /** The icon of a plugin: its bytes and their content type. */
 export interface PluginIcon {
   bytes: Uint8Array;
@@ -116,6 +124,8 @@ export interface Plugins {
   runnable(id: string): RunnablePlugin | undefined;
   /** The settings of the installed plugin `id` while its files pass the check, switched on or off. */
   settings(id: string): PluginSettings | undefined;
+  /** The texts of the installed plugin `id` in the user's language while its files pass the check, switched on or off. */
+  texts(id: string): PluginTexts | undefined;
   /** Calls `listener` after every change to the installed plugins, until the returned function is called. */
   onChange(listener: () => void): () => void;
   /** Checks the archive in the file `file` and holds it for review, in place of the plugin held before. */
@@ -336,6 +346,19 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
       const locale = localeOf(plugin, languages);
 
       return { settings: plugin.manifest.settings, text: (ref) => textFor(plugin, locale, ref) };
+    },
+    texts(id) {
+      const entry = entries.get(id);
+      const plugin = entry && passingPlugin(entry);
+
+      if (!plugin) {
+        return undefined;
+      }
+
+      const locale = localeOf(plugin, languages);
+      const { locales, manifest } = plugin;
+
+      return { locale, texts: { ...locales.get(manifest.defaultLocale), ...locales.get(locale) } };
     },
     onChange(listener) {
       listeners.add(listener);

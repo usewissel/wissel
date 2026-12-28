@@ -10,6 +10,9 @@ import type { DevToolsOptions, OpenSandbox, SandboxEvents } from './sandbox-wind
 const ID = 'example.archive';
 const URL = 'https://archive.org/details/film';
 
+/** The texts of every runnable plugin the test sets, as a run of it gets them. */
+const TEXTS = { locale: 'ru', texts: { name: 'Архив', 'picker.title': 'Сохранить {title}' } };
+
 /** A sandbox the runtime opened, played by the test. */
 interface FakeSandbox {
   plugin: { id: string; entry: string };
@@ -54,6 +57,7 @@ function setUp(options: { closeWith?: () => Promise<void>; failOpen?: boolean; h
   const runtime = createRuntime({
     plugins: {
       runnable: (id) => runnable.get(id),
+      texts: (id) => (runnable.has(id) ? TEXTS : undefined),
       onChange(listener) {
         listeners.add(listener);
 
@@ -126,7 +130,7 @@ describe('createRuntime', () => {
     expect(() => runtime.start(ID, URL)).toThrow(`The plugin ${ID} is running already`);
   });
 
-  it("opens the plugin's sandbox, runs handle with the link once the code is loaded, and tells it finished", async () => {
+  it("opens the plugin's sandbox, runs handle with the link and the plugin's texts once the code is loaded, and tells it finished", async () => {
     const { runtime, opened, changes, set } = setUp();
 
     set(ID, 1);
@@ -146,7 +150,7 @@ describe('createRuntime', () => {
 
     sandbox.events.message({ type: 'ready' });
 
-    expect(sandbox.posted).toEqual([{ type: 'run', run: 1, url: URL }]);
+    expect(sandbox.posted).toEqual([{ type: 'run', run: 1, url: URL, ...TEXTS }]);
 
     sandbox.events.message({ type: 'returned', run: 1 });
 
@@ -161,7 +165,7 @@ describe('createRuntime', () => {
     runtime.start(ID, `${URL}/2`);
 
     expect(opened).toHaveLength(1);
-    expect(sandbox.posted.at(-1)).toEqual({ type: 'run', run: 2, url: `${URL}/2` });
+    expect(sandbox.posted.at(-1)).toEqual({ type: 'run', run: 2, url: `${URL}/2`, ...TEXTS });
     expect(runtime.runs()).toEqual([
       { plugin: ID, url: `${URL}/2`, status: { kind: 'running', progress: null, cancelling: false } },
     ]);
@@ -535,7 +539,7 @@ describe('createRuntime', () => {
       runtime.cancel(ID);
       runtime.cancel('example.other');
 
-      expect(sandbox.posted).toEqual([{ type: 'run', run: 1, url: URL }]);
+      expect(sandbox.posted).toEqual([{ type: 'run', run: 1, url: URL, ...TEXTS }]);
       expect(runtime.runs()[0].status).toEqual({ kind: 'finished' });
     });
   });
