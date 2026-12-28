@@ -1,0 +1,14 @@
+{
+  "url": "https://httpbin.org/response-headers?Content-Type=text/plain&Content-Disposition=attachment%3B%20filename%3Dnotes.txt",
+  "status": 200,
+  "headers": {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": "*",
+    "access-control-expose-headers": "Retry-After, RateLimit, RateLimit-Policy, WWW-Authenticate",
+    "content-disposition": "attachment; filename=notes.txt",
+    "content-length": "121",
+    "content-type": "text/plain",
+    "x-content-type-options": "nosniff",
+    "date": "Mon, 28 Dec 2026 12:05:57 GMT"
+  }
+}

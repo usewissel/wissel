@@ -1,0 +1,16 @@
+{
+  "url": "https://example.com/",
+  "status": 200,
+  "headers": {
+    "date": "Mon, 28 Dec 2026 12:05:58 GMT",
+    "content-type": "text/html; charset=utf-8",
+    "server": "cloudflare",
+    "last-modified": "Wed, 23 Dec 2026 16:49:07 GMT",
+    "allow": "GET, HEAD",
+    "accept-ranges": "bytes",
+    "age": "4838",
+    "cf-cache-status": "HIT",
+    "cf-ray": "a7106fafba89dce5-ATL",
+    "alt-svc": "h3=\":443\"; ma=86400"
+  }
+}

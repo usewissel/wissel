@@ -1,0 +1,19 @@
+{
+  "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/v2/prog_index.m3u8",
+  "status": 200,
+  "headers": {
+    "content-length": "6141",
+    "accept-ranges": "bytes",
+    "date": "Mon, 28 Dec 2026 12:14:41 GMT",
+    "server": "AmazonS3",
+    "last-modified": "Mon, 29 Jan 2024 20:48:08 GMT",
+    "etag": "\"13258d0908a03ef63fabe85e65a0e9a5\"",
+    "content-type": "application/x-mpegURL",
+    "cache-control": "max-age=600, public",
+    "via": "http/1.1 usatl4-edge-mx-003.ts.apple.com (acdn/29.17865), https/1.1 usatl4-edge-fx-021.ts.apple.com (acdn/29.17865)",
+    "x-cache": "hit-fresh, hit-stale",
+    "cdnuuid": "ef9c6f69-d7a4-457f-b1ec-184fdb28adbf-8333929227",
+    "age": "0",
+    "connection": "keep-alive"
+  }
+}

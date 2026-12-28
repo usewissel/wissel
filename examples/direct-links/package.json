@@ -1,0 +1,19 @@
+{
+  "name": "@wissel/plugin-direct-links",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The official Wissel plugin that downloads the file, or the HLS stream, a link leads to straight",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "prebuild": "npm run build -w @wissel/sdk",
+    "build": "vite build",
+    "prewatch": "npm run build -w @wissel/sdk",
+    "watch": "vite build --watch --sourcemap inline",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@wissel/sdk": "*",
+    "vite": "^8.4.4"
+  }
+}

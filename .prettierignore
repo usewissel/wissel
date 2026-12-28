@@ -3,3 +3,4 @@ dist
 build
 package-lock.json
 packages/sdk/manifest.schema.json
+examples/*/test/fixtures
