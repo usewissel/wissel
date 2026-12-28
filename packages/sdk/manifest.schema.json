@@ -46,10 +46,6 @@
         "type": "string"
       }
     },
-    "probe": {
-      "default": false,
-      "type": "boolean"
-    },
     "permissions": {
       "type": "object",
       "properties": {

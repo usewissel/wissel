@@ -119,12 +119,6 @@ export interface Context<S extends SettingsOf<S> = SettingsValues> {
 export interface Plugin<S extends SettingsOf<S> = SettingsValues> {
   /** Handles a link the user handed to the plugin. From here the plugin leads (ADR-0004). */
   handle(url: string, ctx: Context<S>): Promise<void>;
-
-  /**
-   * Answers whether the plugin handles a link its match patterns fit, looking at the link alone. Called only when
-   * the manifest declares `probe`.
-   */
-  probe?(url: string): boolean | Promise<boolean>;
 }
 
 /** Gives a plugin its type, with `ctx` typed in `handle`: `export default definePlugin({ async handle(url, ctx) {} })`. */

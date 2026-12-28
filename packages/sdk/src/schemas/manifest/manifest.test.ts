@@ -19,7 +19,6 @@ const minimal = {
 const manifest = {
   $schema: './node_modules/@wissel/sdk/manifest.schema.json',
   ...minimal,
-  probe: false,
   permissions: {
     ...minimal.permissions,
     signIn: [{ url: 'https://archive.org/account/login' }],
@@ -56,7 +55,6 @@ describe('manifestSchema', () => {
   it('fills in the defaults of a minimal manifest', () => {
     expect(manifestSchema.parse(minimal)).toEqual({
       ...minimal,
-      probe: false,
       screen: false,
       settings: [],
       permissions: { ...minimal.permissions, signIn: [], tools: [] },

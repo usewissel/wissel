@@ -123,7 +123,6 @@ export const manifestSchema = z.strictObject({
       addWildcardNotAloneIssue(matches, EVERY_LINK, ctx);
       addRepeatIssues(matches, ctx, (index) => [index]);
     }),
-  probe: z.boolean().default(false),
   permissions: permissionsSchema,
   screen: z.boolean().default(false),
   settings: settingsSchema.default([]),

@@ -5,7 +5,7 @@ import type { SettingsValues } from '../schemas/manifest/settings.js';
 
 import type { HttpResponse } from './http-response.js';
 import { definePlugin } from './plugin.js';
-import type { Context, Plugin } from './plugin.js';
+import type { Context } from './plugin.js';
 
 const handle = () => Promise.resolve();
 
@@ -59,13 +59,6 @@ describe('definePlugin', () => {
         expectTypeOf(choice).toEqualTypeOf<(typeof options)[number] | null>();
       },
     });
-  });
-
-  it('takes a probe that answers at once or later, and none at all', () => {
-    expectTypeOf<Plugin['probe']>().toEqualTypeOf<((url: string) => boolean | Promise<boolean>) | undefined>();
-
-    definePlugin({ handle, probe: (url) => url.includes('/details/') });
-    definePlugin({ handle, probe: () => Promise.resolve(true) });
   });
 
   it('requires handle to be asynchronous', () => {
