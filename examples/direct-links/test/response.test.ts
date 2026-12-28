@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { fileName, mediaType } from '../src/response';
+import { fileName, mediaType, streamFileName } from '../src/response';
 
 describe('mediaType', () => {
   it('gives the media type without its parameters, in lower case', () => {
@@ -70,5 +70,21 @@ describe('fileName', () => {
 
   it('takes the address when Content-Disposition names no file', () => {
     expect(fileName('https://example.com/film.mp4', disposition('inline'), undefined)).toBe('film.mp4');
+  });
+});
+
+describe('streamFileName', () => {
+  it('names a stream after its playlist, in the container given', () => {
+    expect(streamFileName('https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8', '.mp4')).toBe('x36xhzz.mp4');
+  });
+
+  it('names a stream whose playlist has a name playlists commonly have after the nearest folder of another name', () => {
+    expect(streamFileName('https://cdn.example.com/talks/keynote/hls/master.m3u8', '.mp4')).toBe('hls.mp4');
+    expect(streamFileName('https://cdn.example.com/talks/keynote/index.m3u8?token=1', '.mp4')).toBe('keynote.mp4');
+    expect(streamFileName('https://cdn.example.com/%D0%BA%D0%B8%D0%BD%D0%BE/Playlist.m3u8', '.m4a')).toBe('кино.m4a');
+  });
+
+  it('names a stream after the site when no segment of the path names it', () => {
+    expect(streamFileName('https://cdn.example.com/main/index.m3u8', '.mp4')).toBe('cdn.example.com.mp4');
   });
 });

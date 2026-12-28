@@ -41,6 +41,9 @@ const EXTENSIONS: Readonly<Record<string, string>> = {
 /** The extensions of the scripts that serve files on a site: a name ending with one names the script, not the file. */
 const SCRIPT_EXTENSIONS = new Set(['.asp', '.aspx', '.cgi', '.jsp', '.php']);
 
+/** The names a playlist's file commonly has, whatever stream it is of, so that they name no stream. */
+const GENERIC_NAMES = new Set(['chunklist', 'index', 'main', 'manifest', 'master', 'playlist', 'prog_index']);
+
 /** The headers of a response, as `ctx.http` gives them: names in lower case. */
 type Headers = Readonly<Record<string, string>>;
 
@@ -68,6 +71,25 @@ export function fileName(url: string, headers: Headers, type: string | undefined
   }
 
   return safeFileName(stem, extension);
+}
+
+/**
+ * The name to save the stream whose playlist is at `url` under, in the container `container`: the stem of the last
+ * segment of the path of `url`, decoded, or, where that is a name playlists commonly have, such as `index` or `master`,
+ * the nearest folder above it of another name, or else the host name of `url`; made safe with `safeFileName`.
+ */
+export function streamFileName(url: string, container: string): string {
+  const { hostname, pathname } = new URL(url);
+  const segments = pathname
+    .split('/')
+    .filter((segment) => segment !== '')
+    .map(decoded);
+  const stems = segments.map((segment, index) =>
+    index === segments.length - 1 ? splitExtension(segment)[0] : segment
+  );
+  const stem = stems.reverse().find((candidate) => !GENERIC_NAMES.has(candidate.toLowerCase())) ?? hostname;
+
+  return safeFileName(stem, container);
 }
 
 /** `name` split into its stem and its extension, a dot and up to eight letters or digits after the stem; `''` if none. */
@@ -121,10 +143,11 @@ function plainValue(value: string): string {
 function lastSegment(pathname: string): string | undefined {
   const segment = pathname.slice(pathname.lastIndexOf('/') + 1);
 
-  if (segment === '') {
-    return undefined;
-  }
+  return segment === '' ? undefined : decoded(segment);
+}
 
+/** `segment`, a segment of a path, decoded if it decodes, and as it is otherwise. */
+function decoded(segment: string): string {
   try {
     return decodeURIComponent(segment);
   } catch {

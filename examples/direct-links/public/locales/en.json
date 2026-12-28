@@ -6,5 +6,11 @@
   "errors.notFound": "The site has no file at this link: it answered {status}",
   "errors.status": "The site answered {status} and gave no file",
   "errors.forbidden": "The link leads to an address the plugin may not reach, such as one in the local network",
-  "errors.network": "The site could not be reached: {reason}"
+  "errors.network": "The site could not be reached: {reason}",
+  "variants.title": "Choose a quality",
+  "variants.audio": "Audio only",
+  "errors.notPlaylist": "The link promises an HLS playlist, but the site gave something else",
+  "errors.live": "The link leads to a live stream, which Wissel does not record",
+  "errors.variables": "The playlist uses variables, EXT-X-DEFINE, which the plugin does not read yet",
+  "errors.noStreams": "The playlist offers no stream the plugin can save"
 }

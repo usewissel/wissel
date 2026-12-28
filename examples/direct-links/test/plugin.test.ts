@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { createHostError } from '@wissel/sdk';
+import type { HttpRequest } from '@wissel/sdk';
 import { createTestContext } from '@wissel/sdk/testing';
 import type { TestResponse } from '@wissel/sdk/testing';
 import { describe, expect, it } from 'vitest';
@@ -11,16 +13,37 @@ import plugin from '../src/plugin';
 import head403 from './fixtures/head-403.json';
 import head404 from './fixtures/head-404.json';
 import head405 from './fixtures/head-405.json';
+import appleMaster from './fixtures/head-apple-master.json';
+import appleMedia from './fixtures/head-apple-media.json';
 import archiveMp3 from './fixtures/head-archive-mp3.json';
 import dash from './fixtures/head-dash.json';
 import bothNames from './fixtures/head-disposition-both.json';
 import plainName from './fixtures/head-disposition-filename.json';
+import muxMaster from './fixtures/head-mux-master.json';
 import noExtension from './fixtures/head-no-extension.json';
 import page from './fixtures/head-page.json';
 
-/** A context in the language `locale`, whose sites answer every request with `answer`. */
-function contextAnswering(answer: () => TestResponse, locale = 'en') {
-  return createTestContext({ manifest, locales: { en, ru }, locale, http: answer });
+/** A context in the language `locale`, whose sites answer every request with `answer`, choosing `chosen` if asked. */
+function contextAnswering(answer: (request: HttpRequest) => TestResponse, locale = 'en', chosen: string | null = null) {
+  return createTestContext({ manifest, locales: { en, ru }, locale, http: answer, choose: () => chosen });
+}
+
+/** The text of the fixture `name`, a playlist recorded as a site served it. */
+function fixture(name: string): string {
+  return readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
+}
+
+/** A site that answers `HEAD` with `head` and `GET` with `body` under the same headers, at the same address. */
+function playlistSite(head: TestResponse, body: string) {
+  return (request: HttpRequest): TestResponse =>
+    request.method === 'HEAD' ? head : { url: head.url, headers: head.headers, body };
+}
+
+/** `value` written as a rate in `locale`, as the options of the picker write a bandwidth. */
+function rate(locale: string, value: number): string {
+  return new Intl.NumberFormat(locale, { style: 'unit', unit: 'megabit-per-second', maximumFractionDigits: 1 }).format(
+    value
+  );
 }
 
 /** The plugin's run with the link `url`, the site answering it with `response`: what it requested and queued. */
@@ -123,5 +146,142 @@ describe('direct links', () => {
       name: 'Error',
       message: 'The site could not be reached: net::ERR_NAME_NOT_RESOLVED',
     });
+  });
+});
+
+describe('direct links to HLS streams', () => {
+  const APPLE = 'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/';
+
+  /** The plugin's run with the link `url` to a playlist `body` at `head`, the user choosing `chosen` in `locale`. */
+  async function streamed(head: TestResponse, body: string, chosen: string | null = null, locale = 'en') {
+    const test = contextAnswering(playlistSite(head, body), locale, chosen);
+
+    await plugin.handle(head.url ?? '', test.ctx);
+
+    return test;
+  }
+
+  it('offers the variants of a master playlist under quality, each video with each audio codec, the best first', async () => {
+    const test = await streamed(appleMaster, fixture('apple-master.m3u8'));
+    const [choice] = test.choices;
+    const heights = ['1080p60', '720p60', '540p60', '432p', '360p', '270p'];
+
+    expect(test.requests.map(({ method }) => method)).toEqual(['HEAD', undefined]);
+    expect(choice).toMatchObject({ title: 'Choose a quality', rememberAs: 'quality' });
+    expect(choice.options.map(({ id }) => id)).toEqual([
+      ...heights.flatMap((height) => ['aac', 'ac3', 'eac3'].map((audio) => `${height}-h264-${audio}`)),
+      'audio',
+    ]);
+    expect(choice.options[0]).toEqual({
+      id: '1080p60-h264-aac',
+      label: '1080p60',
+      details: `1920×1080 · H.264 · AAC · ${rate('en', 7.968416)}`,
+    });
+    expect(choice.options.at(-1)).toEqual({ id: 'audio', label: 'Audio only', details: 'AAC' });
+    expect(test.downloads).toEqual([]);
+  });
+
+  it("queues the variant chosen of the highest bandwidth, with its group's audio as a second stream", async () => {
+    const test = await streamed(appleMaster, fixture('apple-master.m3u8'), '1080p60-h264-ac3');
+
+    expect(test.downloads).toEqual([
+      {
+        streams: [
+          { url: `${APPLE}v9/prog_index.m3u8`, kind: 'hls' },
+          { url: `${APPLE}a2/prog_index.m3u8`, kind: 'hls' },
+        ],
+        path: 'img_bipbop_adv_example_fmp4.mp4',
+        title: 'img_bipbop_adv_example_fmp4.mp4',
+      },
+    ]);
+  });
+
+  it('queues audio alone from the audio the best video plays with, in an M4A file', async () => {
+    const test = await streamed(appleMaster, fixture('apple-master.m3u8'), 'audio');
+
+    expect(test.downloads).toEqual([
+      {
+        streams: [{ url: `${APPLE}a1/prog_index.m3u8`, kind: 'hls' }],
+        path: 'img_bipbop_adv_example_fmp4.m4a',
+        title: 'img_bipbop_adv_example_fmp4.m4a',
+      },
+    ]);
+  });
+
+  it('asks in the language of the user', async () => {
+    const [choice] = (await streamed(appleMaster, fixture('apple-master.m3u8'), null, 'ru')).choices;
+
+    expect(choice.title).toBe(ru['variants.title']);
+    expect(choice.options[0].details).toBe(`1920×1080 · H.264 · AAC · ${rate('ru', 7.968416)}`);
+    expect(choice.options.at(-1)?.label).toBe(ru['variants.audio']);
+  });
+
+  it('queues a variant whose audio it carries itself as one stream', async () => {
+    const test = await streamed(muxMaster, fixture('mux-master.m3u8'), '720p-h264-aac');
+
+    expect(test.choices[0].options.map(({ id }) => id)).toEqual([
+      '1080p-h264-aac',
+      '720p-h264-aac',
+      '480p-h264-aac',
+      '288p-h264-aac',
+      '184p-h264-aac',
+    ]);
+    expect(test.downloads).toEqual([
+      {
+        streams: [{ url: 'https://test-streams.mux.dev/x36xhzz/url_0/193039199_mp4_h264_aac_hd_7.m3u8', kind: 'hls' }],
+        path: 'x36xhzz.mp4',
+        title: 'x36xhzz.mp4',
+      },
+    ]);
+  });
+
+  it('queues nothing when the user closes the picker', async () => {
+    expect((await streamed(appleMaster, fixture('apple-master.m3u8'), null)).downloads).toEqual([]);
+  });
+
+  it('queues a media playlist that has ended as one stream, without asking', async () => {
+    const test = await streamed(appleMedia, fixture('apple-media.m3u8'));
+
+    expect(test.choices).toEqual([]);
+    expect(test.downloads).toEqual([
+      { streams: [{ url: appleMedia.url, kind: 'hls' }], path: 'v2.mp4', title: 'v2.mp4' },
+    ]);
+  });
+
+  it('reads a playlist by the extension of its address when the site takes no HEAD', async () => {
+    const url = 'https://cdn.example.com/films/film.m3u8';
+    const test = await streamed({ url, status: 405 }, fixture('apple-media.m3u8'));
+
+    expect(test.downloads).toEqual([{ streams: [{ url, kind: 'hls' }], path: 'film.mp4', title: 'film.mp4' }]);
+  });
+
+  it('saves a plain M3U list of files as a file', async () => {
+    const url = 'https://radio.example/list.m3u';
+    const head = { url, headers: { 'content-type': 'audio/x-mpegurl' } };
+    const test = await streamed(head, '#EXTM3U\n#EXTINF:215,Artist - Track\nhttps://radio.example/track.mp3\n');
+
+    expect(test.downloads).toEqual([{ streams: [{ url }], path: 'list.m3u', title: 'list.m3u' }]);
+  });
+
+  it.each([
+    ['a live stream', appleMedia, fixture('apple-media.m3u8').replace('#EXT-X-ENDLIST', ''), en['errors.live']],
+    ['what is no playlist', { url: 'https://cdn.example.com/x.m3u8' }, '<!doctype html>', en['errors.notPlaylist']],
+    [
+      'a master playlist with variables',
+      { url: 'https://cdn.example.com/master.m3u8' },
+      '#EXTM3U\n#EXT-X-DEFINE:NAME="cdn",VALUE="cdn.example.com"\n#EXT-X-STREAM-INF:BANDWIDTH=1\n{$cdn}.m3u8\n',
+      en['errors.variables'],
+    ],
+    [
+      'a master playlist that offers no variant',
+      { url: 'https://cdn.example.com/master.m3u8' },
+      '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nftp://cdn.example.com/x.m3u8\n',
+      en['errors.noStreams'],
+    ],
+  ])('refuses %s, and queues nothing', async (_case, head, body, message) => {
+    const test = contextAnswering(playlistSite(head, body));
+
+    await expect(plugin.handle(head.url, test.ctx)).rejects.toMatchObject({ name: 'Error', message });
+    expect(test.downloads).toEqual([]);
   });
 });
