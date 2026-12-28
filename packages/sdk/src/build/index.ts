@@ -1,1 +1,1 @@
-export { writeSettings } from './settings.js';
+export { manifestSettings, writeSettings } from './settings.js';

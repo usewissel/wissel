@@ -1,0 +1,15 @@
+{
+  "id": "wissel.internet-archive",
+  "version": "0.1.0",
+  "apiVersion": "^0.1.0",
+  "main": "plugin.js",
+  "icon": "icon.svg",
+  "locales": "locales",
+  "defaultLocale": "en",
+  "name": "%name%",
+  "description": "%description%",
+  "matches": ["https://archive.org/details/*"],
+  "permissions": {
+    "sites": ["archive.org", "*.archive.org"]
+  }
+}

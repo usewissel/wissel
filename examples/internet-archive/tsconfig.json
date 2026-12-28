@@ -1,0 +1,15 @@
+{
+  /* Visit https://aka.ms/tsconfig to read more about this file */
+  "extends": "@urapps/tsconfig/base",
+  "compilerOptions": {
+    // Language and Environment
+    "lib": ["ES2022", "DOM"],
+
+    // Modules
+    "allowImportingTsExtensions": true,
+
+    // Interop Constraints
+    "verbatimModuleSyntax": true
+  },
+  "include": ["src", "test", "vite.config.ts"]
+}

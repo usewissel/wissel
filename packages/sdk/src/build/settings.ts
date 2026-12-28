@@ -7,6 +7,8 @@ import { textKeys, translationProblems } from '../rules/texts.js';
 import { localeFileSchema, localeTagSchema } from '../schemas/manifest/locale.js';
 import type { LocaleFile } from '../schemas/manifest/locale.js';
 import { manifestSchema } from '../schemas/manifest/manifest.js';
+import { settingsSchema } from '../schemas/manifest/settings.js';
+import type { Setting } from '../schemas/manifest/settings.js';
 
 const MANIFEST = 'manifest.json';
 
@@ -86,6 +88,18 @@ export async function writeSettings(settings: SettingsDefinition, folder: string
   for (const [path, merged] of files) {
     await writeFile(join(folder, path), json(merged));
   }
+}
+
+/**
+ * The manifest's `settings` that `settings`, described with `defineSettings`, come to once `writeSettings` has written
+ * them into the built plugin, each text referred to by the key it is written under. A plugin's tests give them to
+ * `createTestContext` in its manifest, which then declares the plugin's settings without the plugin being built.
+ * Throws if they are not settings the host takes.
+ */
+export function manifestSettings(settings: SettingsDefinition): Setting[] {
+  return settingsSchema.parse(
+    Object.entries(settings).map(([key, setting]) => manifestSetting(key, setting, () => undefined))
+  );
 }
 
 /**

@@ -1,0 +1,17 @@
+{
+  "name": "Internet Archive",
+  "description": "Сохраняет файлы элемента Internet Archive по форматам, а рядом — его метаданные",
+  "picker.title": "Сохранить из «{title}»",
+  "options.files": "Файлов: {count}",
+  "options.downloaded": "скачано раньше: {downloaded} из {count}",
+  "options.downloadedBefore": "скачан раньше",
+  "errors.link": "Ссылка не называет элемент Internet Archive",
+  "errors.notFound": "В Internet Archive нет элемента {id}",
+  "errors.dark": "Internet Archive скрыл элемент {id}",
+  "errors.collection": "Это коллекция: откройте один из её элементов",
+  "errors.restricted": "Файлы этого элемента Internet Archive выдаёт только вошедшим читателям",
+  "errors.empty": "В элементе нет файлов, которые можно сохранить",
+  "errors.status": "Internet Archive ответил {status}",
+  "errors.network": "Не удалось связаться с Internet Archive: {reason}",
+  "errors.queueFull": "Очередь берёт не больше 1000 загрузок одного плагина за раз: поставлено {queued} из {count} файлов"
+}
