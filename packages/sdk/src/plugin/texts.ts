@@ -1,5 +1,4 @@
-/** A placeholder in a plugin's text: a name between braces, such as `{title}`. */
-const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+import { PLACEHOLDER } from '../rules/texts.js';
 
 /** The values a plugin's text is filled in with, by the names of its placeholders. */
 export type TextValues = Readonly<Record<string, string | number>>;

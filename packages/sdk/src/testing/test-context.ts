@@ -5,6 +5,7 @@ import type { HttpResponse } from '../plugin/http-response.js';
 import type { ChooseRequest, Context, SettingsOf } from '../plugin/plugin.js';
 import { createText } from '../plugin/texts.js';
 import { sitesAllow } from '../rules/sites.js';
+import { translationProblems } from '../rules/texts.js';
 import { parseContextCall } from '../schemas/context/calls.js';
 import type { ContextCallArgs, ContextCallName } from '../schemas/context/calls.js';
 import { MAX_QUEUED_DOWNLOADS } from '../schemas/context/downloads.js';
@@ -55,7 +56,8 @@ export interface TestContextOptions<S> {
    * The plugin's locale files, by language. `ctx.text` gives the texts of the file of `locale`, and those of the
    * manifest's default language where that file has none, as the host does; without a manifest, those of `locale`
    * alone. Each file is one the host takes, under a language tag in its canonical case, and with a manifest, its default
-   * language has a file; otherwise the context is not made. Without files, `ctx.text` has no text to give.
+   * language has a file, and the files of other languages hold only texts it backs, as `translationProblems` tells;
+   * otherwise the context is not made. Without files, `ctx.text` has no text to give.
    */
   locales?: Readonly<Record<string, LocaleFile>>;
 
@@ -350,7 +352,8 @@ function startingStorage(entries: Record<string, JsonValue> = {}): Map<string, J
 /**
  * The language of the plugin's texts, `locale`, and its texts in it, as the host hands them over: the texts of the file
  * of `locale` among `locales`, over those of the manifest's default language. Throws if a file is not one the host
- * takes, if the test gives files and none of `locale`, or if, with a manifest, the default language has no file.
+ * takes, if the test gives files and none of `locale`, or if, with a manifest, the default language has no file or
+ * another language's file holds a text it does not back.
  */
 function startingTexts(
   manifest: Manifest | undefined,
@@ -375,6 +378,16 @@ function startingTexts(
 
   if (!Object.hasOwn(locales, defaultLocale)) {
     throw new Error(`The test gave no locale file of ${defaultLocale}, the manifest's default language`);
+  }
+
+  for (const [tag, texts] of manifest === undefined ? [] : Object.entries(locales)) {
+    const [unbacked] = tag === defaultLocale ? [] : translationProblems(locales[defaultLocale], texts);
+
+    if (unbacked !== undefined) {
+      throw new Error(
+        `The test gave the locale file ${tag}.json, which the host would not take: ${unbacked.key}: ${unbacked.message}`
+      );
+    }
   }
 
   return { locale, texts: { ...locales[defaultLocale], ...locales[locale] } };

@@ -1,5 +1,5 @@
 import type { LocaleFile, Manifest } from '@wissel/sdk';
-import { apiVersionAllows, localeFileSchema, manifestSchema, textKeys } from '@wissel/sdk/schemas';
+import { apiVersionAllows, localeFileSchema, manifestSchema, textKeys, translationProblems } from '@wissel/sdk/schemas';
 import type * as z from 'zod';
 
 import type { PluginFiles } from './plugin-files';
@@ -37,8 +37,9 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
  * Checks the plugin whose files are `files` for Wissel `appVersion`. The manifest's `apiVersion` must allow
  * `appVersion`, which is checked before the rest of the manifest, and the manifest must pass its schema. Then the files
  * it names must be there: its code; its icon, a PNG or an SVG file; and its locale files, each named by its language
- * and passing the locale file's schema, with the default language's holding every text the manifest refers to. Every
- * problem with those files is told, not only the first.
+ * and passing the locale file's schema, with the default language's holding every text the manifest refers to, and
+ * the other languages' only texts the default language's backs (`translationProblems`). Every problem with those files
+ * is told, not only the first.
  */
 export async function checkPlugin(files: PluginFiles, appVersion: string): Promise<Check> {
   const read = await readJson(files, MANIFEST);
@@ -65,7 +66,13 @@ export async function checkPlugin(files: PluginFiles, appVersion: string): Promi
     fileProblems(files, manifest.icon, iconFormatProblems(manifest.icon)),
     readLocales(files, manifest),
   ]);
-  const problems = [...mainProblems, ...iconProblems, ...locales.problems, ...missingTexts(manifest, locales.texts)];
+  const problems = [
+    ...mainProblems,
+    ...iconProblems,
+    ...locales.problems,
+    ...missingTexts(manifest, locales.texts),
+    ...unbackedTranslations(manifest, locales.texts),
+  ];
 
   if (problems.length > 0) {
     return invalid(problems);
@@ -171,6 +178,28 @@ function missingTexts(manifest: Manifest, locales: ReadonlyMap<string, LocaleFil
       path: key,
       message: `Has no text for %${key}%, which the manifest refers to`,
     }));
+}
+
+/**
+ * The texts of the locale files of other languages, those that passed, that the default language's file, if it passed,
+ * does not back: under a key it has no text under, or with a placeholder its text under the key does not have.
+ */
+function unbackedTranslations(manifest: Manifest, locales: ReadonlyMap<string, LocaleFile>): Problem[] {
+  const defaults = locales.get(manifest.defaultLocale);
+
+  if (!defaults) {
+    return [];
+  }
+
+  return [...locales]
+    .filter(([locale]) => locale !== manifest.defaultLocale)
+    .flatMap(([locale, texts]) =>
+      translationProblems(defaults, texts).map(({ key, message }) => ({
+        file: `${manifest.locales}/${locale}.json`,
+        path: key,
+        message,
+      }))
+    );
 }
 
 async function readJson(files: PluginFiles, path: string): Promise<JsonRead> {

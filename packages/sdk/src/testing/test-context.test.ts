@@ -189,6 +189,14 @@ describe('createTestContext', () => {
     );
   });
 
+  it("refuses to be made with another language's text the default language's does not back, as the host never takes", () => {
+    const locales = { en: { 'files.count': 'Files: {count}' }, ru: { 'files.count': 'Файлов: {cnt}' } };
+
+    expect(() => createTestContext({ manifest, locales, locale: 'ru' })).toThrow(
+      "The test gave the locale file ru.json, which the host would not take: files.count: Has the placeholder {cnt}, which the default language's text does not have"
+    );
+  });
+
   it('stops where the user dismisses the picker', async () => {
     const test = createTestContext<Settings>({
       manifest,

@@ -34,5 +34,6 @@ export { choiceOptionSchema, chooseRequestSchema, chooseResultSchema } from './c
 export { isPublicAddress } from '../rules/addresses.js';
 export { relativePathProblem } from '../rules/paths.js';
 export { isLocalSite, sitesAllow, sitesAllowAddress, sitesCover } from '../rules/sites.js';
-export { textKeys } from '../rules/texts.js';
+export { textKeys, translationProblems } from '../rules/texts.js';
+export type { TranslationProblem } from '../rules/texts.js';
 export { apiVersionAllows } from '../rules/versions.js';

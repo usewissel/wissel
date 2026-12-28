@@ -197,6 +197,28 @@ describe('checkPlugin', () => {
     );
   });
 
+  it("refuses another language's texts that the default language's do not back", async () => {
+    const files = pluginFiles({
+      'locales/en.json': { ...english, 'files.count': 'Files: {count}' },
+      'locales/de.json': { ...german, 'files.count': 'Dateien: {anzahl}', 'picker.titel': 'Was speichern' },
+    });
+
+    expect(await checkPlugin(files, APP_VERSION)).toEqual(
+      invalid(
+        {
+          file: 'locales/de.json',
+          path: 'files.count',
+          message: "Has the placeholder {anzahl}, which the default language's text does not have",
+        },
+        {
+          file: 'locales/de.json',
+          path: 'picker.titel',
+          message: 'The default language has no text under this key',
+        }
+      )
+    );
+  });
+
   it('passes a plugin from a folder whose locale files sit next to a hidden file, as Finder leaves one', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'wissel-check-'));
 
