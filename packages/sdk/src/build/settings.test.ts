@@ -7,8 +7,9 @@ import { defineSettings } from '../plugin/settings.js';
 import type { SettingsDefinition } from '../plugin/settings.js';
 import { textKeys } from '../rules/texts.js';
 import { manifestSchema } from '../schemas/manifest/manifest.js';
+import { createTestContext } from '../testing/test-context.js';
 
-import { writeSettings } from './settings.js';
+import { manifestSettings, writeSettings } from './settings.js';
 
 const manifest = {
   id: 'example.archive',
@@ -213,5 +214,30 @@ describe('writeSettings', () => {
 
     await expect(refusal).rejects.toThrow(`The settings could not be written into ${folder}:\n`);
     await expect(refusal).rejects.toThrow('- manifest.json › defaultLocale: ');
+  });
+});
+
+describe('manifestSettings', () => {
+  it('gives the settings writeSettings writes into the manifest of the built plugin', async () => {
+    await writeSettings(settings, folder);
+
+    expect(manifestSettings(settings)).toEqual(manifestSchema.parse(await readJson('manifest.json')).settings);
+  });
+
+  it("makes a manifest a plugin's tests make a stand-in context with, its settings declared without a build", async () => {
+    const test = createTestContext({
+      manifest: { ...manifest, settings: manifestSettings(settings) },
+      settings: { metadata: false },
+    });
+
+    await expect(test.ctx.settings.get()).resolves.toEqual({ quality: 'best', limit: 5, metadata: false });
+  });
+
+  it('throws for settings the host does not take', () => {
+    expect(() =>
+      manifestSettings({
+        quality: { type: 'choice', label: 'Quality', options: [{ value: 'best', label: 'Best' }], default: 'worst' },
+      })
+    ).toThrow('The default is not one of the options');
   });
 });
