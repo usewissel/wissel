@@ -98,11 +98,7 @@ function PluginRun({ run, name, picker }: PluginRunProps) {
             {t('home.runs.cancelled')}
           </Text>
         )}
-        {status.kind === 'failed' && (
-          <Text size="s" color="danger" className={classes.error}>
-            {t('home.runs.failed', { error: `${status.error.name}: ${status.error.message}` })}
-          </Text>
-        )}
+        {status.kind === 'failed' && <Failure error={status.error} />}
         {status.kind === 'stopped' && (
           <Text size="s" color="warning">
             {t(STOPPED[status.reason])}
@@ -135,5 +131,31 @@ function PluginRun({ run, name, picker }: PluginRunProps) {
         </Button>
       )}
     </article>
+  );
+}
+
+/** What the plugin of a failed run threw, its name and its message. */
+type Thrown = Extract<Run['status'], { kind: 'failed' }>['error'];
+
+/**
+ * What the plugin of a run threw: a plain `Error` with a message as the plugin's own words to the user, the way a
+ * plugin tells that a link offers nothing it can save; anything else, such as a `TypeError` or a `HostError`, as the
+ * plugin failing, with the name of what it threw.
+ */
+function Failure({ error }: { error: Thrown }) {
+  const { t } = useTranslation();
+
+  if (error.name === 'Error' && error.message !== '') {
+    return (
+      <Text size="s" className={classes.error} dir="auto">
+        {error.message}
+      </Text>
+    );
+  }
+
+  return (
+    <Text size="s" color="danger" className={classes.error}>
+      {t('home.runs.failed', { error: `${error.name}: ${error.message}` })}
+    </Text>
   );
 }

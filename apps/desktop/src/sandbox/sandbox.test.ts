@@ -10,6 +10,9 @@ import type { ImportModule } from './sandbox';
 
 const URL = 'https://archive.org/details/film';
 
+/** The plugin's texts every run of the test comes with. */
+const TEXTS = { locale: 'ru', texts: { 'picker.title': 'Сохранить {title}' } };
+
 const ports: MessagePort[] = [];
 
 /** The sandbox's console, which takes what the loader logs there in place of the test's output. */
@@ -109,11 +112,27 @@ describe('startSandbox', () => {
       return Promise.resolve();
     });
 
-    sandbox.send({ type: 'run', run: 1, url: URL });
+    sandbox.send({ type: 'run', run: 1, url: URL, ...TEXTS });
 
     expect(await sandbox.next()).toEqual({ type: 'returned', run: 1 });
     expect(runs).toMatchObject([{ url: URL }]);
     expect(runs[0].ctx.signal.aborted).toBe(true);
+  });
+
+  it("gives each run's context the plugin's texts the run comes with", async () => {
+    const titles: string[] = [];
+    const sandbox = await ready((_url, ctx) => {
+      titles.push(`${ctx.locale}: ${ctx.text('picker.title', { title: 'фильм' })}`);
+
+      return Promise.resolve();
+    });
+
+    sandbox.send({ type: 'run', run: 1, url: URL, ...TEXTS });
+    await sandbox.next();
+    sandbox.send({ type: 'run', run: 2, url: URL, locale: 'en', texts: { 'picker.title': 'Save {title}' } });
+    await sandbox.next();
+
+    expect(titles).toEqual(['ru: Сохранить фильм', 'en: Save фильм']);
   });
 
   it('tells what handle threw, whether an error or anything else', async () => {
@@ -121,8 +140,8 @@ describe('startSandbox', () => {
       Promise.reject(url.endsWith('error') ? new RangeError('No such film') : 'No film')
     );
 
-    sandbox.send({ type: 'run', run: 1, url: `${URL}/error` });
-    sandbox.send({ type: 'run', run: 2, url: URL });
+    sandbox.send({ type: 'run', run: 1, url: `${URL}/error`, ...TEXTS });
+    sandbox.send({ type: 'run', run: 2, url: URL, ...TEXTS });
 
     expect(await sandbox.next()).toEqual({
       type: 'threw',
@@ -139,7 +158,7 @@ describe('startSandbox', () => {
     const sandbox = await ready(() => Promise.reject(handleError));
 
     await broken.next();
-    sandbox.send({ type: 'run', run: 1, url: URL });
+    sandbox.send({ type: 'run', run: 1, url: URL, ...TEXTS });
     await sandbox.next();
 
     expect(consoleError.mock.calls).toEqual([
@@ -155,7 +174,7 @@ describe('startSandbox', () => {
       keys = await ctx.storage.keys();
     });
 
-    sandbox.send({ type: 'run', run: 1, url: URL });
+    sandbox.send({ type: 'run', run: 1, url: URL, ...TEXTS });
 
     expect(await sandbox.next()).toEqual({ type: 'progress', run: 1, progress: { fraction: 0.5 } });
     expect(await sandbox.next()).toEqual({ type: 'call', run: 1, call: 0, name: 'storage.keys', args: undefined });
@@ -175,7 +194,7 @@ describe('startSandbox', () => {
     });
     const issues = [{ path: [], message: 'Too small: expected string to have >=1 characters' }];
 
-    sandbox.send({ type: 'run', run: 1, url: URL });
+    sandbox.send({ type: 'run', run: 1, url: URL, ...TEXTS });
     await sandbox.next();
     sandbox.send({
       type: 'result',
@@ -201,7 +220,7 @@ describe('startSandbox', () => {
       return ctx.storage.keys().then(() => undefined);
     });
 
-    sandbox.send({ type: 'run', run: 1, url: URL });
+    sandbox.send({ type: 'run', run: 1, url: URL, ...TEXTS });
 
     expect(await sandbox.next()).toMatchObject({ type: 'call', run: 1, call: 0 });
 
@@ -216,7 +235,7 @@ describe('startSandbox', () => {
     expect(signal?.reason).toMatchObject({ name: 'AbortError' });
 
     sandbox.send({ type: 'result', call: 0, ok: true, value: ['late'] });
-    sandbox.send({ type: 'run', run: 2, url: URL });
+    sandbox.send({ type: 'run', run: 2, url: URL, ...TEXTS });
 
     expect(await sandbox.next()).toMatchObject({ type: 'call', run: 2, call: 1 });
   });
@@ -228,7 +247,7 @@ describe('startSandbox', () => {
       await ctx.storage.set('later', (() => 1) as never).catch((error: unknown) => errors.push(error));
     });
 
-    sandbox.send({ type: 'run', run: 1, url: URL });
+    sandbox.send({ type: 'run', run: 1, url: URL, ...TEXTS });
 
     expect(await sandbox.next()).toEqual({ type: 'returned', run: 1 });
     expect(isHostError(errors[0])).toBe(true);

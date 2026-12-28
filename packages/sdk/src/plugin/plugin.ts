@@ -6,6 +6,7 @@ import type { ChoiceOption, ChooseRequestData } from '../schemas/context/ui.js';
 import type { SettingsValues } from '../schemas/manifest/settings.js';
 
 import type { HttpResponse } from './http-response.js';
+import type { TextValues } from './texts.js';
 
 type SettingValue = SettingsValues[string];
 
@@ -77,13 +78,29 @@ export interface SettingsCapability<S extends SettingsOf<S> = SettingsValues> {
   get(): Promise<Readonly<S>>;
 }
 
-/** What the host hands a plugin when it calls it (`ctx` in the contract). Every capability crosses to the host. */
+/**
+ * What the host hands a plugin when it calls it (`ctx` in the contract). Every capability crosses to the host, but for
+ * the plugin's texts, which the host hands over with the call.
+ */
 export interface Context<S extends SettingsOf<S> = SettingsValues> {
   /** Aborted when the user cancels the current call or the host stops the plugin; the plugin then stops promptly. */
   readonly signal: AbortSignal;
 
   /** Reports how far the current call has got, for the host to show. */
   progress(progress: Progress): void;
+
+  /**
+   * The language of the texts `text` gives, the tag of one of the plugin's locale files, such as `ru`: the one the host
+   * shows the plugin's name and settings in, for formatting numbers and dates with `Intl` to go with them.
+   */
+  readonly locale: string;
+
+  /**
+   * The plugin's text of `key` in the language of `locale`, or in its default language where that language's file has
+   * none, with every placeholder in it, such as `{title}`, filled in with the value of its name among `values`. Throws
+   * a `RangeError` for a key neither file has a text of, and a `TypeError` for a placeholder with no value.
+   */
+  text(key: string, values?: TextValues): string;
 
   readonly http: HttpCapability;
 

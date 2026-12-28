@@ -3,7 +3,9 @@ import { createHostError } from '../plugin/host-error.js';
 import { toHttpResponse } from '../plugin/http-response.js';
 import type { HttpResponse } from '../plugin/http-response.js';
 import type { ChooseRequest, Context, SettingsOf } from '../plugin/plugin.js';
+import { createText } from '../plugin/texts.js';
 import { sitesAllow } from '../rules/sites.js';
+import { translationProblems } from '../rules/texts.js';
 import { parseContextCall } from '../schemas/context/calls.js';
 import type { ContextCallArgs, ContextCallName } from '../schemas/context/calls.js';
 import { MAX_QUEUED_DOWNLOADS } from '../schemas/context/downloads.js';
@@ -14,6 +16,8 @@ import type { Progress } from '../schemas/context/progress.js';
 import { MAX_STORAGE_BYTES, MAX_STORAGE_KEYS, storageEntryBytes } from '../schemas/context/storage.js';
 import type { JsonValue } from '../schemas/context/storage.js';
 import type { ChoiceOption, ChooseRequestData } from '../schemas/context/ui.js';
+import { localeFileSchema, localeTagSchema } from '../schemas/manifest/locale.js';
+import type { LocaleFile } from '../schemas/manifest/locale.js';
 import { manifestSchema } from '../schemas/manifest/manifest.js';
 import type { Manifest, ManifestInput } from '../schemas/manifest/manifest.js';
 import { settingValueSchema } from '../schemas/manifest/settings.js';
@@ -47,6 +51,21 @@ export interface TestContextOptions<S> {
    * context is not made.
    */
   storage?: Record<string, JsonValue>;
+
+  /**
+   * The plugin's locale files, by language. `ctx.text` gives the texts of the file of `locale`, and those of the
+   * manifest's default language where that file has none, as the host does; without a manifest, those of `locale`
+   * alone. Each file is one the host takes, under a language tag in its canonical case, and with a manifest, its default
+   * language has a file, and the files of other languages hold only texts it backs, as `translationProblems` tells;
+   * otherwise the context is not made. Without files, `ctx.text` has no text to give.
+   */
+  locales?: Readonly<Record<string, LocaleFile>>;
+
+  /**
+   * The language the host chose for the plugin's texts, which `ctx.locale` tells: one of `locales`, if the test gives
+   * them, and by default the manifest's default language, or `en` without a manifest.
+   */
+  locale?: string;
 
   /**
    * Answers the plugin's requests, in place of the sites. A response with a body larger than 16 MiB is refused as
@@ -107,6 +126,7 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
   checkSettings(manifest, options.settings);
 
   const storage = startingStorage(options.storage);
+  const texts = startingTexts(manifest, options.locales, options.locale);
 
   const controller = new AbortController();
   const { signal } = controller;
@@ -126,6 +146,10 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
       progress(progress) {
         test.progress.push(parse('progress', progress));
       },
+
+      locale: texts.locale,
+
+      text: createText(texts.texts),
 
       http: {
         request: (request) => makeRequest(request),
@@ -323,6 +347,50 @@ function startingStorage(entries: Record<string, JsonValue> = {}): Map<string, J
   }
 
   return storage;
+}
+
+/**
+ * The language of the plugin's texts, `locale`, and its texts in it, as the host hands them over: the texts of the file
+ * of `locale` among `locales`, over those of the manifest's default language. Throws if a file is not one the host
+ * takes, if the test gives files and none of `locale`, or if, with a manifest, the default language has no file or
+ * another language's file holds a text it does not back.
+ */
+function startingTexts(
+  manifest: Manifest | undefined,
+  locales: Readonly<Record<string, LocaleFile>> | undefined,
+  locale = manifest?.defaultLocale ?? 'en'
+): { locale: string; texts: LocaleFile } {
+  if (locales === undefined) {
+    return { locale, texts: {} };
+  }
+
+  for (const [tag, texts] of Object.entries(locales)) {
+    if (!localeTagSchema.safeParse(tag).success || !localeFileSchema.safeParse(texts).success) {
+      throw new Error(`The test gave the locale file ${tag}.json, which the host would not take`);
+    }
+  }
+
+  if (!Object.hasOwn(locales, locale)) {
+    throw new Error(`The test chose the language ${locale}, of which it gave no locale file`);
+  }
+
+  const defaultLocale = manifest?.defaultLocale ?? locale;
+
+  if (!Object.hasOwn(locales, defaultLocale)) {
+    throw new Error(`The test gave no locale file of ${defaultLocale}, the manifest's default language`);
+  }
+
+  for (const [tag, texts] of manifest === undefined ? [] : Object.entries(locales)) {
+    const [unbacked] = tag === defaultLocale ? [] : translationProblems(locales[defaultLocale], texts);
+
+    if (unbacked !== undefined) {
+      throw new Error(
+        `The test gave the locale file ${tag}.json, which the host would not take: ${unbacked.key}: ${unbacked.message}`
+      );
+    }
+  }
+
+  return { locale, texts: { ...locales[defaultLocale], ...locales[locale] } };
 }
 
 /** Throws if `values` gives a value of a setting `manifest` does not declare, or one its setting does not take. */

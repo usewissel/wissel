@@ -3,6 +3,8 @@ export { createHostError, isHostError, isHostErrorCode } from './plugin/host-err
 export type { HostError, HostErrorCode, HostErrorData, HostErrorIssue } from './plugin/host-error.js';
 export { toHttpResponse } from './plugin/http-response.js';
 export type { HttpResponse } from './plugin/http-response.js';
+export { createText } from './plugin/texts.js';
+export type { TextValues } from './plugin/texts.js';
 export { safeFileName } from './rules/paths.js';
 export { definePlugin } from './plugin/plugin.js';
 export { defineSettings } from './plugin/settings.js';

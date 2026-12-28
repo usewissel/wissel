@@ -149,6 +149,54 @@ describe('createTestContext', () => {
     await expect(test.ctx.settings.get()).resolves.toEqual({ speed: 2 });
   });
 
+  it("gives the plugin's texts in the language chosen, over those of the default language, and tells the language", () => {
+    const test = createTestContext({
+      manifest,
+      locales: {
+        en: { 'picker.title': 'Save from {title}', 'files.count': 'Files: {count}' },
+        ru: { 'picker.title': 'Сохранить из {title}' },
+      },
+      locale: 'ru',
+    });
+
+    expect(test.ctx.locale).toBe('ru');
+    expect(test.ctx.text('picker.title', { title: 'фильма' })).toBe('Сохранить из фильма');
+    expect(test.ctx.text('files.count', { count: 2 })).toBe('Files: 2');
+  });
+
+  it("tells the manifest's default language, and has no text to give, without locale files", () => {
+    const test = createTestContext({ manifest });
+
+    expect(test.ctx.locale).toBe('en');
+    expect(() => test.ctx.text('picker.title')).toThrow(RangeError);
+  });
+
+  it('refuses to be made with a locale file the host would not take', () => {
+    expect(() => createTestContext({ locales: { EN: { name: 'Archive' } }, locale: 'EN' })).toThrow(
+      'The test gave the locale file EN.json, which the host would not take'
+    );
+    expect(() => createTestContext({ locales: { en: { name: '' } } })).toThrow(
+      'The test gave the locale file en.json, which the host would not take'
+    );
+  });
+
+  it('refuses to be made without the locale file of the language chosen, or of the default one', () => {
+    expect(() => createTestContext({ manifest, locales: { en: {} }, locale: 'ru' })).toThrow(
+      'The test chose the language ru, of which it gave no locale file'
+    );
+    expect(() => createTestContext({ manifest, locales: { ru: {} }, locale: 'ru' })).toThrow(
+      "The test gave no locale file of en, the manifest's default language"
+    );
+  });
+
+  it("refuses to be made with another language's text the default language's does not back, as the host never takes", () => {
+    const locales = { en: { 'files.count': 'Files: {count}' }, ru: { 'files.count': 'Файлов: {cnt}' } };
+
+    expect(() => createTestContext({ manifest, locales, locale: 'ru' })).toThrow(
+      "The test gave the locale file ru.json, which the host would not take: files.count: Has the placeholder {cnt}, which the default language's text does not have"
+    );
+  });
+
   it('stops where the user dismisses the picker', async () => {
     const test = createTestContext<Settings>({
       manifest,

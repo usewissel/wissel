@@ -32,8 +32,17 @@ export type CallError = (HostErrorData & { name: 'HostError' }) | { name: 'Abort
 
 /** The messages the main process sends a sandbox's loader over the sandbox's port, described for their types. */
 export const hostMessageSchema = z.union([
-  /** Runs the plugin's `handle` with `url` as the run `run`. */
-  z.strictObject({ type: z.literal('run'), run: idSchema, url: z.string() }),
+  /**
+   * Runs the plugin's `handle` with `url` as the run `run`, its context giving the plugin's `texts` in the language
+   * `locale`.
+   */
+  z.strictObject({
+    type: z.literal('run'),
+    run: idSchema,
+    url: z.string(),
+    locale: z.string(),
+    texts: z.record(z.string(), z.string()),
+  }),
   /** Cancels the run `run`: aborts its signal, and rejects its calls still waiting for an answer. */
   z.strictObject({ type: z.literal('cancel'), run: idSchema }),
   /** Answers the call `call` of the context with its result. */

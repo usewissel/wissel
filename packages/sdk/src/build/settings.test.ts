@@ -192,6 +192,20 @@ describe('writeSettings', () => {
     expect(await files()).toEqual(before);
   });
 
+  it("refuses a locale file it writes that holds a text the default language's does not back, writing nothing", async () => {
+    const russian = { 'picker.title': 'Что сохранить из {title}' };
+
+    await writeJson('locales/ru.json', russian);
+
+    const before = await files();
+
+    await expect(writeSettings(settings, folder)).rejects.toThrow(
+      /- locales\/ru\.json › picker\.title: The default language has no text under this key/
+    );
+    expect(await files()).toEqual(before);
+    expect(await readJson('locales/ru.json')).toEqual(russian);
+  });
+
   it('refuses a manifest that does not pass the check without settings', async () => {
     await writeJson('manifest.json', { ...manifest, defaultLocale: undefined });
 

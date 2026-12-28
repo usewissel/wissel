@@ -12,6 +12,7 @@ export type {
   PluginSettings,
   PluginsOptions,
   PluginStatus,
+  PluginTexts,
   Review,
   ReviewOutcome,
   RunnablePlugin,

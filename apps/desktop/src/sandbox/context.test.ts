@@ -14,8 +14,9 @@ function contextAnswering(answer: (name: string, args: unknown) => unknown = () 
     return Promise.resolve(answer(name, args));
   }) as HostCall;
   const signal = new AbortController().signal;
+  const texts = { locale: 'ru', texts: { 'picker.title': 'Сохранить {title}' } };
 
-  return { ctx: createContext(call, progress, signal), calls, progress, signal };
+  return { ctx: createContext(call, progress, signal, texts), calls, progress, signal };
 }
 
 const response = {
@@ -33,6 +34,15 @@ describe('createContext', () => {
 
     expect(ctx.signal).toBe(signal);
     expect(progress).toHaveBeenCalledWith({ fraction: 0.5 });
+  });
+
+  it("gives the plugin's texts it is given, in their language, without a call to the host", () => {
+    const { ctx, calls } = contextAnswering();
+
+    expect(ctx.locale).toBe('ru');
+    expect(ctx.text('picker.title', { title: 'фильм' })).toBe('Сохранить фильм');
+    expect(() => ctx.text('errors.page')).toThrow(RangeError);
+    expect(calls).toEqual([]);
   });
 
   it('makes a request, and a GET with headers, as http.request, and reads the response the host gives', async () => {

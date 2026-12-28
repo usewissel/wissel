@@ -19,8 +19,8 @@ interface PendingCall {
 /**
  * Runs the plugin whose code is at `entry` among its files over `port`, the sandbox's port to the main process. It
  * imports the code with `importModule` and tells the main process whether it is ready; from then on it runs the
- * plugin's `handle` for every run the main process asks for, with a context whose calls travel over the port, and
- * tells how each run ended. Once a run is over, its signal is aborted, so that work the plugin left running stops. A
+ * plugin's `handle` for every run the main process asks for, with a context whose calls travel over the port and whose
+ * texts come with the run, and tells how each run ended. Once a run is over, its signal is aborted, so that work the plugin left running stops. A
  * run the main process cancels has its signal aborted, and its calls still waiting for an answer rejected, at once.
  * What kept the code from loading, and what `handle` threw, also go to the sandbox's console, which its DevTools show.
  */
@@ -71,7 +71,7 @@ export async function startSandbox(port: MessagePort, entry: string, importModul
     }
   }
 
-  async function handle(run: number, url: string): Promise<void> {
+  async function handle({ run, url, locale, texts }: Extract<HostMessage, { type: 'run' }>): Promise<void> {
     const controller = new AbortController();
     const hostCall = ((name, args) => call(run, name, args)) as HostCall;
 
@@ -80,7 +80,7 @@ export async function startSandbox(port: MessagePort, entry: string, importModul
     try {
       await plugin.handle(
         url,
-        createContext(hostCall, (progress) => report(run, progress), controller.signal)
+        createContext(hostCall, (progress) => report(run, progress), controller.signal, { locale, texts })
       );
       post({ type: 'returned', run });
     } catch (error) {
@@ -123,7 +123,7 @@ export async function startSandbox(port: MessagePort, entry: string, importModul
 
   port.onmessage = ({ data }: MessageEvent<HostMessage>) => {
     if (data.type === 'run') {
-      void handle(data.run, data.url);
+      void handle(data);
     } else if (data.type === 'cancel') {
       cancel(data.run);
     } else {

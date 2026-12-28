@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import type * as z from 'zod';
 
 import type { SettingDefinition, SettingsDefinition, SettingText } from '../plugin/settings.js';
-import { textKeys } from '../rules/texts.js';
+import { textKeys, translationProblems } from '../rules/texts.js';
 import { localeFileSchema, localeTagSchema } from '../schemas/manifest/locale.js';
+import type { LocaleFile } from '../schemas/manifest/locale.js';
 import { manifestSchema } from '../schemas/manifest/manifest.js';
 
 const MANIFEST = 'manifest.json';
@@ -18,9 +19,9 @@ type Texts = Map<string, Record<string, string>>;
  * `settings.<key>.options.<value>`), and the texts into the locale files by language, a file made for a language the
  * folder has none of, the other texts of a file kept. A text given as a string is in the manifest's default language.
  * The folder is the plugin as the host loads it, its manifest and locale files copied there by the plugin's build, so
- * none of the plugin's sources is written. The manifest and the default language's locale file that come of it are
- * checked as the host checks them when it installs the plugin, and every problem found throws at once, with nothing
- * written.
+ * none of the plugin's sources is written. The manifest and the locale files that come of it are checked as the host
+ * checks them when it installs the plugin, the other languages' files it writes against the default language's, and
+ * every problem found throws at once, with nothing written.
  */
 export async function writeSettings(settings: SettingsDefinition, folder: string): Promise<void> {
   const manifestFile = join(folder, MANIFEST);
@@ -42,6 +43,8 @@ export async function writeSettings(settings: SettingsDefinition, folder: string
   }
 
   const files = new Map<string, Record<string, unknown>>();
+  const translations = new Map<string, LocaleFile>();
+  let defaults: LocaleFile | undefined;
 
   for (const locale of new Set([defaultLocale, ...texts.keys()])) {
     const path = `${locales}/${locale}.json`;
@@ -50,6 +53,10 @@ export async function writeSettings(settings: SettingsDefinition, folder: string
 
     if (!checked.success) {
       problems.push(...issueProblems(path, checked.error));
+    } else if (locale === defaultLocale) {
+      defaults = checked.data;
+    } else {
+      translations.set(path, checked.data);
     }
 
     if (locale === defaultLocale) {
@@ -59,6 +66,14 @@ export async function writeSettings(settings: SettingsDefinition, folder: string
     }
 
     files.set(path, merged);
+  }
+
+  if (defaults) {
+    for (const [path, translation] of translations) {
+      const unbacked = translationProblems(defaults, translation);
+
+      problems.push(...unbacked.map(({ key, message }) => `${path} › ${key}: ${message}`));
+    }
   }
 
   if (problems.length > 0) {
