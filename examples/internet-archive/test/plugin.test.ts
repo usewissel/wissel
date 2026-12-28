@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createHostError } from '@wissel/sdk';
-import type { HttpRequest } from '@wissel/sdk';
+import type { HttpRequest, SettingsValuesOf } from '@wissel/sdk';
+import { manifestSettings } from '@wissel/sdk/build';
 import { createTestContext } from '@wissel/sdk/testing';
 import type { TestContextOptions, TestResponse } from '@wissel/sdk/testing';
 import { describe, expect, it } from 'vitest';
@@ -9,11 +11,17 @@ import en from '../public/locales/en.json';
 import ru from '../public/locales/ru.json';
 import manifest from '../public/manifest.json';
 import plugin from '../src/plugin';
+import { settings } from '../src/settings';
 
 const FILM = 'AboutBan1935';
 const ALBUM = 'the_raven_and_the_philosophy_of_composition_1711_librivox';
 const BOOK = 'industrialevolut00wrigrich';
 const MISSING = 'wissel-no-such-item';
+
+/** The plugin's manifest as its build writes it, its settings declared. */
+const built = { ...manifest, settings: manifestSettings(settings) };
+
+type Settings = SettingsValuesOf<typeof settings>;
 
 /** The metadata of the item `identifier` as the Internet Archive served them, recorded. */
 function recorded(identifier: string): string {
@@ -34,12 +42,12 @@ function answering(body: string) {
   });
 }
 
-type Options = Pick<TestContextOptions<never>, 'choose' | 'downloaded' | 'http' | 'locale'>;
+type Options = Pick<TestContextOptions<Settings>, 'choose' | 'downloaded' | 'http' | 'locale' | 'settings'>;
 
 /** The plugin's run with the link `url` to an item whose metadata are `body`, as `options` say the rest. */
 async function handled(url: string, body: string, options: Options = {}) {
-  const test = createTestContext({
-    manifest,
+  const test = createTestContext<Settings>({
+    manifest: built,
     locales: { en, ru },
     http: answering(body),
     choose: () => null,
@@ -53,7 +61,7 @@ async function handled(url: string, body: string, options: Options = {}) {
 
 /** What the plugin's run with the link `url` throws, the metadata it reads being `body`, and what it requested and queued. */
 async function refused(url: string, body: string, options: Options = {}) {
-  const test = createTestContext({ manifest, locales: { en, ru }, http: answering(body), ...options });
+  const test = createTestContext<Settings>({ manifest: built, locales: { en, ru }, http: answering(body), ...options });
   const error: unknown = await plugin.handle(url, test.ctx).then(
     () => {
       throw new Error('The run did not throw');
@@ -61,7 +69,7 @@ async function refused(url: string, body: string, options: Options = {}) {
     (thrown: unknown) => thrown
   );
 
-  return { error, requests: test.requests, downloads: test.downloads };
+  return { error, requests: test.requests, downloads: test.downloads, files: test.files };
 }
 
 describe('Internet Archive', () => {
@@ -240,7 +248,74 @@ describe('Internet Archive', () => {
     });
   });
 
-  it('queues nothing when the user closes the picker', async () => {
-    expect((await handled(`https://archive.org/details/${FILM}`, recorded(FILM))).downloads).toEqual([]);
+  it('queues nothing, and writes nothing, when the user closes the picker', async () => {
+    const test = await handled(`https://archive.org/details/${FILM}`, recorded(FILM));
+
+    expect(test.downloads).toEqual([]);
+    expect(test.files).toEqual(new Map());
+  });
+
+  it("writes the item's metadata beside its files, in a JSON file named after its identifier", async () => {
+    const test = await handled(`https://archive.org/details/${FILM}`, recorded(FILM), { choose: () => 'h-264' });
+    const { metadata } = JSON.parse(recorded(FILM)) as { metadata: unknown };
+
+    expect([...test.files.keys()]).toEqual([`About Bananas/${FILM}.json`]);
+    expect(JSON.parse(test.files.get(`About Bananas/${FILM}.json`) ?? '')).toEqual(metadata);
+  });
+
+  it('saves the files with no folder of the item, and writes no metadata, as the settings say', async () => {
+    const flat = await handled(`https://archive.org/details/${FILM}`, recorded(FILM), {
+      choose: () => 'h-264',
+      settings: { itemFolder: false },
+    });
+    const bare = await handled(`https://archive.org/details/${FILM}`, recorded(FILM), {
+      choose: () => 'h-264',
+      settings: { metadata: false },
+    });
+
+    expect(flat.downloads).toMatchObject([{ path: 'AboutBan1935.mp4' }]);
+    expect([...flat.files.keys()]).toEqual([`${FILM}.json`]);
+    expect(bare.downloads).toMatchObject([{ path: 'About Bananas/AboutBan1935.mp4' }]);
+    expect(bare.files).toEqual(new Map());
+  });
+
+  it('keeps the key and the path of a file within what the host takes, for long names, a long title and folders', async () => {
+    const name = `${'d'.repeat(250)}/${'e'.repeat(250)}/${'f'.repeat(300)}.mp4`;
+    const body = changed(FILM, (item) => ({
+      ...item,
+      metadata: { ...(item.metadata as object), title: 'T'.repeat(400) },
+      files: [{ name, format: 'h.264', source: 'derivative', size: '10' }],
+    }));
+    const test = await handled(`https://archive.org/details/${FILM}`, body, { choose: () => 'h-264' });
+    const [{ key, path }] = test.downloads;
+
+    expect(key).toBe(`${FILM}/${createHash('sha256').update(name).digest('hex')}`);
+    expect(new TextEncoder().encode(path).length).toBeLessThanOrEqual(512);
+    expect(path).toMatch(/^T+\/d+\/e+\/f+\.mp4$/);
+  });
+
+  it('tells the user how many files were queued when the queue takes no more, and writes no metadata', async () => {
+    const files = Array.from({ length: 1001 }, (_, index) => ({
+      name: `track${index}.mp3`,
+      format: 'VBR MP3',
+      source: 'derivative',
+      size: '1',
+    }));
+    const body = changed(ALBUM, (item) => ({ ...item, files }));
+    const {
+      error,
+      downloads,
+      files: written,
+    } = await refused(`https://archive.org/details/${ALBUM}`, body, {
+      choose: () => 'vbr-mp3',
+    });
+
+    expect(error).toMatchObject({
+      name: 'Error',
+      message: 'The queue takes at most 1,000 downloads of a plugin at a time: 1000 of the 1001 files were queued',
+      cause: { code: 'too-large' },
+    });
+    expect(downloads).toHaveLength(1000);
+    expect(written).toEqual(new Map());
   });
 });

@@ -12,5 +12,6 @@
   "errors.restricted": "The Internet Archive lends the files of this item to signed-in readers only",
   "errors.empty": "The item has no files to save",
   "errors.status": "The Internet Archive answered {status}",
-  "errors.network": "The Internet Archive could not be reached: {reason}"
+  "errors.network": "The Internet Archive could not be reached: {reason}",
+  "errors.queueFull": "The queue takes at most 1,000 downloads of a plugin at a time: {queued} of the {count} files were queued"
 }

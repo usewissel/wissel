@@ -1,12 +1,15 @@
 import { definePlugin, isHostError } from '@wissel/sdk';
-import type { Context, HttpResponse } from '@wissel/sdk';
+import type { Context, HttpResponse, SettingsValuesOf } from '@wissel/sdk';
 
 import { clip, formatOptions } from './formats';
-import type { FormatOption, KeyedFile } from './formats';
+import type { KeyedFile } from './formats';
 import { readItem } from './item';
 import type { Item } from './item';
 import { fileKey } from './keys';
 import { filePath } from './paths';
+import type { settings } from './settings';
+
+type Settings = SettingsValuesOf<typeof settings>;
 
 /** The most keys the history is asked about at once. */
 const MAX_KEYS = 1000;
@@ -22,9 +25,10 @@ const MAX_ITEM_TITLE = 300;
  * item, an item out of view, a collection and an item with no file to save, its restricted files left out, and asks
  * which format to save in the picker, under a question of the item's kind, such as `format-audio`, so that a format
  * remembered for one album answers for the next. It queues the files of the format chosen that the history does not
- * hold yet, or all of them again when it holds all, each in a folder named after the item.
+ * hold yet, or all of them again when it holds all, in a folder named after the item, as its settings say, and writes
+ * the item's metadata beside them in a JSON file named after its identifier, as they say too.
  */
-export default definePlugin({
+export default definePlugin<Settings>({
   async handle(url, ctx) {
     const identifier = identifierOf(url);
 
@@ -52,8 +56,18 @@ export default definePlugin({
       rememberAs: `format-${item.mediatype.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'other'}`.slice(0, 64),
     });
 
-    if (choice) {
-      await queue(item, choice, downloaded, ctx);
+    if (!choice) {
+      return;
+    }
+
+    const { itemFolder, metadata } = await ctx.settings.get();
+    const folder = itemFolder ? item.title : undefined;
+    const missing = choice.files.filter((file) => !downloaded.has(file.key));
+
+    await queue(item, missing.length > 0 ? missing : choice.files, folder, ctx);
+
+    if (metadata) {
+      await ctx.files.write(filePath(folder, `${identifier}.json`), `${JSON.stringify(item.metadata, null, 2)}\n`);
     }
   },
 });
@@ -72,7 +86,7 @@ function identifierOf(url: string): string | undefined {
 }
 
 /** The item `identifier`, read from its metadata; refuses one there is no item of, or one out of view. */
-async function readItemAt(identifier: string, ctx: Context): Promise<Item> {
+async function readItemAt(identifier: string, ctx: Context<Settings>): Promise<Item> {
   const response = await metadataOf(identifier, ctx);
 
   if (response.status < 200 || response.status > 299) {
@@ -93,7 +107,7 @@ async function readItemAt(identifier: string, ctx: Context): Promise<Item> {
 }
 
 /** The response of the metadata of the item `identifier`; a request that fails on the way is told in the plugin's words. */
-async function metadataOf(identifier: string, ctx: Context): Promise<HttpResponse> {
+async function metadataOf(identifier: string, ctx: Context<Settings>): Promise<HttpResponse> {
   try {
     return await ctx.http.get(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
   } catch (error) {
@@ -106,7 +120,7 @@ async function metadataOf(identifier: string, ctx: Context): Promise<HttpRespons
 }
 
 /** The keys of `files` the history holds as downloaded, asked about as many at once as it takes. */
-async function downloadedOf(files: readonly KeyedFile[], ctx: Context): Promise<Set<string>> {
+async function downloadedOf(files: readonly KeyedFile[], ctx: Context<Settings>): Promise<Set<string>> {
   const keys = files.map((file) => file.key);
   const downloaded = new Set<string>();
 
@@ -120,23 +134,35 @@ async function downloadedOf(files: readonly KeyedFile[], ctx: Context): Promise<
 }
 
 /**
- * Queues the files of `choice` the history does not hold, `downloaded` being the keys it holds, or all of them when it
- * holds all, each downloaded from the item's address of it into the folder named after the item, under its key, with
- * its title, or else its name, and the item's image.
+ * Queues `files` of `item`, each downloaded from the item's address of it into `folder`, if one is given, under its
+ * key, with its title, or else its name, and the item's image. When the queue takes no more of the plugin's downloads,
+ * throws an `Error` that tells the user how many of the files were queued.
  */
-async function queue(item: Item, choice: FormatOption, downloaded: ReadonlySet<string>, ctx: Context): Promise<void> {
-  const missing = choice.files.filter((file) => !downloaded.has(file.key));
+async function queue(
+  item: Item,
+  files: readonly KeyedFile[],
+  folder: string | undefined,
+  ctx: Context<Settings>
+): Promise<void> {
   const encoded = encodeURIComponent(item.identifier);
 
-  for (const file of missing.length > 0 ? missing : choice.files) {
-    await ctx.downloads.enqueue({
-      streams: [
-        { url: `https://archive.org/download/${encoded}/${file.name.split('/').map(encodeURIComponent).join('/')}` },
-      ],
-      path: filePath(item.title, file.name),
-      key: file.key,
-      title: clip(file.title ?? file.name.split('/').at(-1) ?? file.name, MAX_ITEM_TITLE),
-      thumbnail: `https://archive.org/services/img/${encoded}`,
-    });
+  for (const [index, file] of files.entries()) {
+    try {
+      await ctx.downloads.enqueue({
+        streams: [
+          { url: `https://archive.org/download/${encoded}/${file.name.split('/').map(encodeURIComponent).join('/')}` },
+        ],
+        path: filePath(folder, file.name),
+        key: file.key,
+        title: clip(file.title ?? file.name.split('/').at(-1) ?? file.name, MAX_ITEM_TITLE),
+        thumbnail: `https://archive.org/services/img/${encoded}`,
+      });
+    } catch (error) {
+      if (isHostError(error) && error.code === 'too-large') {
+        throw new Error(ctx.text('errors.queueFull', { queued: index, count: files.length }), { cause: error });
+      }
+
+      throw error;
+    }
   }
 }

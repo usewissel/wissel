@@ -5,6 +5,9 @@
     // Language and Environment
     "lib": ["ES2022", "DOM"],
 
+    // Modules
+    "allowImportingTsExtensions": true,
+
     // Interop Constraints
     "verbatimModuleSyntax": true
   },
