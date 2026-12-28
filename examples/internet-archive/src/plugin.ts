@@ -1,0 +1,142 @@
+import { definePlugin, isHostError } from '@wissel/sdk';
+import type { Context, HttpResponse } from '@wissel/sdk';
+
+import { clip, formatOptions } from './formats';
+import type { FormatOption, KeyedFile } from './formats';
+import { readItem } from './item';
+import type { Item } from './item';
+import { fileKey } from './keys';
+import { filePath } from './paths';
+
+/** The most keys the history is asked about at once. */
+const MAX_KEYS = 1000;
+
+/** The most characters of an item's title the picker's title takes, which holds at most 300 with its own words. */
+const MAX_PICKER_TITLE = 250;
+
+/** The most characters of a download item's title. */
+const MAX_ITEM_TITLE = 300;
+
+/**
+ * Saves the files of an item of the Internet Archive, by format. It reads the item's metadata, refuses a link to no
+ * item, an item out of view, a collection and an item with no file to save, its restricted files left out, and asks
+ * which format to save in the picker, under a question of the item's kind, such as `format-audio`, so that a format
+ * remembered for one album answers for the next. It queues the files of the format chosen that the history does not
+ * hold yet, or all of them again when it holds all, each in a folder named after the item.
+ */
+export default definePlugin({
+  async handle(url, ctx) {
+    const identifier = identifierOf(url);
+
+    if (identifier === undefined) {
+      throw new Error(ctx.text('errors.link'));
+    }
+
+    const item = await readItemAt(identifier, ctx);
+
+    if (item.mediatype === 'collection') {
+      throw new Error(ctx.text('errors.collection'));
+    }
+
+    if (item.files.length === 0) {
+      throw new Error(ctx.text(item.restricted ? 'errors.restricted' : 'errors.empty'));
+    }
+
+    const files = await Promise.all(
+      item.files.map(async (file) => ({ ...file, key: await fileKey(identifier, file.name) }))
+    );
+    const downloaded = await downloadedOf(files, ctx);
+    const choice = await ctx.ui.choose({
+      title: ctx.text('picker.title', { title: clip(item.title, MAX_PICKER_TITLE) }),
+      options: formatOptions(files, downloaded, ctx),
+      rememberAs: `format-${item.mediatype.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'other'}`.slice(0, 64),
+    });
+
+    if (choice) {
+      await queue(item, choice, downloaded, ctx);
+    }
+  },
+});
+
+/** The identifier of the item the link `url` names, `https://archive.org/details/<identifier>`, if it names one. */
+function identifierOf(url: string): string | undefined {
+  const [, details, segment = ''] = new URL(url).pathname.split('/');
+
+  try {
+    const identifier = decodeURIComponent(segment);
+
+    return details === 'details' && /^[A-Za-z0-9._-]+$/.test(identifier) ? identifier : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The item `identifier`, read from its metadata; refuses one there is no item of, or one out of view. */
+async function readItemAt(identifier: string, ctx: Context): Promise<Item> {
+  const response = await metadataOf(identifier, ctx);
+
+  if (response.status < 200 || response.status > 299) {
+    throw new Error(ctx.text('errors.status', { status: response.status }));
+  }
+
+  const read = readItem(response.json(), identifier);
+
+  if (read.kind === 'missing') {
+    throw new Error(ctx.text('errors.notFound', { id: identifier }));
+  }
+
+  if (read.kind === 'dark') {
+    throw new Error(ctx.text('errors.dark', { id: identifier }));
+  }
+
+  return read.item;
+}
+
+/** The response of the metadata of the item `identifier`; a request that fails on the way is told in the plugin's words. */
+async function metadataOf(identifier: string, ctx: Context): Promise<HttpResponse> {
+  try {
+    return await ctx.http.get(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
+  } catch (error) {
+    if (isHostError(error) && error.code === 'network') {
+      throw new Error(ctx.text('errors.network', { reason: error.message }), { cause: error });
+    }
+
+    throw error;
+  }
+}
+
+/** The keys of `files` the history holds as downloaded, asked about as many at once as it takes. */
+async function downloadedOf(files: readonly KeyedFile[], ctx: Context): Promise<Set<string>> {
+  const keys = files.map((file) => file.key);
+  const downloaded = new Set<string>();
+
+  for (let start = 0; start < keys.length; start += MAX_KEYS) {
+    for (const key of await ctx.downloads.downloaded(keys.slice(start, start + MAX_KEYS))) {
+      downloaded.add(key);
+    }
+  }
+
+  return downloaded;
+}
+
+/**
+ * Queues the files of `choice` the history does not hold, `downloaded` being the keys it holds, or all of them when it
+ * holds all, each downloaded from the item's address of it into the folder named after the item, under its key, with
+ * its title, or else its name, and the item's image.
+ */
+async function queue(item: Item, choice: FormatOption, downloaded: ReadonlySet<string>, ctx: Context): Promise<void> {
+  const missing = choice.files.filter((file) => !downloaded.has(file.key));
+  const encoded = encodeURIComponent(item.identifier);
+
+  for (const file of missing.length > 0 ? missing : choice.files) {
+    await ctx.downloads.enqueue({
+      streams: [
+        { url: `https://archive.org/download/${encoded}/${file.name.split('/').map(encodeURIComponent).join('/')}` },
+      ],
+      path: filePath(item.title, file.name),
+      key: file.key,
+      title: clip(file.title ?? file.name.split('/').at(-1) ?? file.name, MAX_ITEM_TITLE),
+      thumbnail: `https://archive.org/services/img/${encoded}`,
+    });
+  }
+}
