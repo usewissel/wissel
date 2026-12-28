@@ -3,7 +3,6 @@
   "status": 200,
   "headers": {
     "content-type": "audio/mpegurl",
-    "x-guploader-uploadid": "AEM5jnEoQoncwX1dTpeM2cwAzJR7HnVMEHBdtoYkCpxcIaOwamGlyGFBZwOmBrMHXSnxZtK9EvLtowE",
     "expires": "Thu, 24 Dec 2026 09:27:17 GMT",
     "cache-control": "public, max-age=3600",
     "last-modified": "Wed, 15 Apr 2020 02:53:16 GMT",
@@ -19,10 +18,8 @@
     "date": "Mon, 28 Dec 2026 12:14:14 GMT",
     "via": "1.1 varnish",
     "age": "2621",
-    "x-served-by": "cache-pdk-kpdk2140033-PDK",
     "x-cache": "HIT",
     "x-cache-hits": "1",
-    "x-timer": "S1798460055.996437,VS0,VE1",
     "access-control-allow-origin": "*",
     "content-length": "752"
   }

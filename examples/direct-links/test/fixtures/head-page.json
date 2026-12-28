@@ -10,7 +10,6 @@
     "accept-ranges": "bytes",
     "age": "4838",
     "cf-cache-status": "HIT",
-    "cf-ray": "a7106fafba89dce5-ATL",
     "alt-svc": "h3=\":443\"; ma=86400"
   }
 }
