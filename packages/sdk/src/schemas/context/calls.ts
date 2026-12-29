@@ -8,7 +8,7 @@ import { fileWriteSchema } from './files.js';
 import { httpRequestSchema, httpResponseSchema } from './http.js';
 import { progressSchema } from './progress.js';
 import { jsonValueSchema, storageKeySchema, storageValueSchema } from './storage.js';
-import { chooseRequestSchema, chooseResultSchema } from './ui.js';
+import { chooseRequestSchema, chooseResultSchema, signInPageSchema } from './ui.js';
 
 /**
  * The calls a plugin makes through its context, by their names under `ctx`: the schema of each call's arguments and
@@ -19,6 +19,7 @@ export const contextCalls = {
   progress: { args: progressSchema, result: z.void() },
   'http.request': { args: httpRequestSchema, result: httpResponseSchema },
   'ui.choose': { args: chooseRequestSchema, result: chooseResultSchema },
+  'ui.signIn': { args: signInPageSchema, result: z.void() },
   'downloads.enqueue': { args: downloadRequestSchema, result: z.void() },
   'downloads.downloaded': { args: itemKeysSchema, result: itemKeysSchema },
   'files.write': { args: fileWriteSchema, result: z.void() },

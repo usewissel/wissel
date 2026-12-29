@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { Button, Heading, Modal, Tag, Text } from '@urapps/ui';
+import { Button, Heading, Modal, Switch, Tag, Text } from '@urapps/ui';
 import { useTranslation } from 'react-i18next';
 
 import { reviewIconUrl } from '../../../../../shared/ipc/media';
@@ -31,6 +31,7 @@ function PluginReview({ review, onClose }: { review: Review; onClose: () => void
   const { t } = useTranslation();
   const headingId = useId();
   const [installing, setInstalling] = useState(false);
+  const [signOutFirst, setSignOutFirst] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { details, source, replaces, permissions } = review;
   const sites = permissions.sites.map((site) =>
@@ -42,6 +43,10 @@ function PluginReview({ review, onClose }: { review: Review; onClose: () => void
     setError(null);
 
     try {
+      if (review.signedIn && signOutFirst) {
+        await client.invoke('sign-in:sign-out', { id: review.id });
+      }
+
       await client.invoke('plugins:install', { token: review.token });
       onClose();
     } catch (cause) {
@@ -86,6 +91,7 @@ function PluginReview({ review, onClose }: { review: Review; onClose: () => void
           {t('home.plugins.review.older')}
         </Text>
       )}
+      {review.signedIn && <SignInWarning checked={signOutFirst} disabled={installing} onChange={setSignOutFirst} />}
       {(sites.length > 0 || permissions.localSites.length === 0) && (
         <Permissions
           title={t('home.plugins.review.sites')}
@@ -120,6 +126,41 @@ function PluginReview({ review, onClose }: { review: Review; onClose: () => void
         </Button>
       </footer>
     </Modal>
+  );
+}
+
+interface SignInWarningProps {
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}
+
+/**
+ * The warning of a review whose plugin takes over the sign-ins of the installed one, which may be signed in to sites,
+ * with a switch, on at first, to sign the installed plugin out before installing.
+ */
+function SignInWarning({ checked, disabled, onChange }: SignInWarningProps) {
+  const { t } = useTranslation();
+  const switchId = useId();
+
+  return (
+    <div className={classes.signIn}>
+      <Text size="s" color="warning">
+        {t('home.plugins.review.signedIn')}
+      </Text>
+      <div className={classes.signOut}>
+        <Switch
+          id={switchId}
+          size="s"
+          checked={checked}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        <Text tag="label" size="s" htmlFor={switchId}>
+          {t('home.plugins.review.signOutFirst')}
+        </Text>
+      </div>
+    </div>
   );
 }
 

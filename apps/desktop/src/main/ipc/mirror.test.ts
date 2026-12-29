@@ -10,7 +10,7 @@ const updatedApp = { name: 'Wissel', version: '0.1.0' };
 function setUp() {
   const changes: StateChange[] = [];
   const mirror = createMirror(
-    { app, plugins: [], runs: [], pickers: [], remembered: [], downloads: [], transfers: [], history: 0 },
+    { app, plugins: [], runs: [], pickers: [], remembered: [], signIns: [], downloads: [], transfers: [], history: 0 },
     (change) => changes.push(change)
   );
 
@@ -27,6 +27,7 @@ describe('createMirror', () => {
       runs: { revision: 0, value: [] },
       pickers: { revision: 0, value: [] },
       remembered: { revision: 0, value: [] },
+      signIns: { revision: 0, value: [] },
       downloads: { revision: 0, value: [] },
       transfers: { revision: 0, value: [] },
       history: { revision: 0, value: 0 },
@@ -46,6 +47,7 @@ describe('createMirror', () => {
       runs: { revision: 0, value: [] },
       pickers: { revision: 0, value: [] },
       remembered: { revision: 0, value: [] },
+      signIns: { revision: 0, value: [] },
       downloads: { revision: 0, value: [] },
       transfers: { revision: 0, value: [] },
       history: { revision: 0, value: 0 },
@@ -73,6 +75,7 @@ describe('createMirror', () => {
       runs: { revision: 0, value: [] },
       pickers: { revision: 0, value: [] },
       remembered: { revision: 0, value: [] },
+      signIns: { revision: 0, value: [] },
       downloads: { revision: 0, value: [] },
       transfers: { revision: 0, value: [] },
       history: { revision: 0, value: 0 },

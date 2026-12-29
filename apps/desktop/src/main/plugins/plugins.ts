@@ -46,6 +46,8 @@ export interface InstalledPlugin {
   status: PluginStatus;
   /** Whether the plugin's files declare settings, which they do only while they pass the check. */
   hasSettings: boolean;
+  /** The sign-in pages the plugin's files declare, none while they do not pass the check. */
+  signIn: string[];
   /**
    * A number that grows whenever the plugin's files are read again. It comes from one counter for every plugin, so
    * it never repeats for an id while the host runs, not even for a plugin removed and installed again.
@@ -71,6 +73,8 @@ export interface RunnablePlugin {
   files: PluginFiles;
   /** The sites its manifest declares, which the user has granted. */
   sites: readonly string[];
+  /** The sign-in pages its manifest declares, which the user has granted. */
+  signIn: readonly string[];
 }
 
 /** The settings an installed plugin declares, and their texts in the user's language. */
@@ -104,8 +108,12 @@ export interface Review {
   id: string;
   details: PluginDetails;
   source: { kind: 'archive'; file: string } | { kind: 'folder'; path: string };
-  /** The installed plugin with the same id, which installing this one replaces. */
-  replaces: { version: string; source: 'archive' | 'folder'; older: boolean } | null;
+  /**
+   * The installed plugin with the same id, which installing this one replaces. `signIn` tells whether installing it
+   * hands this one the sign-ins of the installed plugin: the user granted that plugin sign-in pages, and this one comes
+   * from elsewhere than the folder that plugin is loaded from.
+   */
+  replaces: { version: string; source: 'archive' | 'folder'; older: boolean; signIn: boolean } | null;
   permissions: MarkedPermissions;
 }
 
@@ -250,7 +258,7 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
       id: manifest.id,
       details: detailsOf(plugin, languages),
       source: source.kind === 'archive' ? { kind: 'archive', file: basename(source.file) } : source,
-      replaces: existing ? replaced(existing, manifest.version) : null,
+      replaces: existing ? replaced(existing, manifest.version, source) : null,
       permissions: markPermissions(existing?.record.grantedPermissions, manifest.permissions),
     };
   }
@@ -333,6 +341,7 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
         main,
         files: entry.files,
         sites: permissions.sites,
+        signIn: permissions.signIn.map(({ url }) => url),
       };
     },
     settings(id) {
@@ -500,6 +509,7 @@ function installedPlugin(entry: Entry, languages: readonly string[]): InstalledP
     details: plugin ? detailsOf(plugin, languages) : null,
     status: statusOf(record, check),
     hasSettings: plugin !== undefined && plugin.manifest.settings.length > 0,
+    signIn: plugin?.manifest.permissions.signIn.map(({ url }) => url) ?? [],
     revision: entry.revision,
   };
 }
@@ -581,13 +591,21 @@ function detailsOf(plugin: CheckedPlugin, languages: readonly string[]): PluginD
 }
 
 /**
- * The installed plugin `existing` as a review tells of it: its version, which is that of its files if they pass the
- * check and the one the user agreed to otherwise; its source; and whether `version` is older.
+ * The installed plugin `existing` as a review of the plugin of `version` from `source` tells of it: its version, which
+ * is that of its files if they pass the check and the one the user agreed to otherwise; its source; whether `version`
+ * is older; and whether its sign-ins pass to the plugin from `source`, which they do unless the user granted it no
+ * sign-in page or `source` is the folder it is loaded from.
  */
-function replaced({ record, check }: Entry, version: string): Review['replaces'] {
+function replaced({ record, check }: Entry, version: string, source: Pending['source']): Review['replaces'] {
   const installed = check.ok ? check.plugin.manifest.version : record.version;
+  const sameFolder = source.kind === 'folder' && record.source === 'folder' && record.path === source.path;
 
-  return { version: installed, source: record.source, older: compareCores(version, installed) < 0 };
+  return {
+    version: installed,
+    source: record.source,
+    older: compareCores(version, installed) < 0,
+    signIn: record.grantedPermissions.signIn.length > 0 && !sameFolder,
+  };
 }
 
 /** Compares the major, minor and patch versions of `a` and `b`, leaving their pre-release and build out. */

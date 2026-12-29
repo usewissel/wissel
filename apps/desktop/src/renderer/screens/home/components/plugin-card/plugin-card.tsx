@@ -26,8 +26,10 @@ interface PluginCardProps {
  * An installed plugin: its icon, name, description and version while its files pass the check, its id otherwise; its
  * state, running included; the answers the user asked its picker to remember, each of which can be forgotten; and the
  * actions on it: opening the link in the field with it while it is switched on and ready, switching it on or off,
- * opening its settings while its files pass the check and declare some, opening its DevTools while it is loaded from a
- * folder, switched on and ready, reviewing the access it asks for, removing it.
+ * opening its settings while its files pass the check and declare some, opening its sign-in window at each of its
+ * sign-in pages while it is switched on and ready, signing it out of every site while it declares a sign-in page,
+ * opening its DevTools while it is loaded from a folder, switched on and ready, reviewing the access it asks for,
+ * removing it.
  */
 export function PluginCard({ plugin, url, onReview, onSettings }: PluginCardProps) {
   const { t } = useTranslation();
@@ -151,6 +153,16 @@ export function PluginCard({ plugin, url, onReview, onSettings }: PluginCardProp
             {t('home.plugins.card.settings')}
           </Button>
         )}
+        <SignInButtons
+          plugin={plugin}
+          name={name}
+          onOpen={(page) => void run(() => client.invoke('sign-in:open', { id, page }))}
+        />
+        <SignOutButton
+          plugin={plugin}
+          name={name}
+          onSignOut={() => run(() => client.invoke('sign-in:sign-out', { id }))}
+        />
         <DevToolsButton
           plugin={plugin}
           name={name}
@@ -169,6 +181,54 @@ export function PluginCard({ plugin, url, onReview, onSettings }: PluginCardProp
         />
       )}
     </article>
+  );
+}
+
+interface SignInButtonsProps {
+  plugin: InstalledPlugin;
+  name: string;
+  /** Opens the plugin's sign-in window at `page`. */
+  onOpen: (page: string) => void;
+}
+
+/**
+ * The buttons that open the sign-in window of a plugin, one for each of its sign-in pages, while the plugin is switched
+ * on and ready.
+ */
+function SignInButtons({ plugin, name, onOpen }: SignInButtonsProps) {
+  const { t } = useTranslation();
+
+  if (!plugin.enabled || plugin.status.kind !== 'ready') {
+    return null;
+  }
+
+  const sites = pageLabels(plugin.signIn);
+
+  return (
+    <>
+      {plugin.signIn.map((page, index) => (
+        <Button
+          key={page}
+          size="s"
+          variant="ghost"
+          color="secondary"
+          aria-label={t('home.plugins.card.signInLabel', { name, site: sites[index] })}
+          onClick={() => onOpen(page)}>
+          {plugin.signIn.length === 1
+            ? t('home.plugins.card.signIn')
+            : t('home.plugins.card.signInTo', { site: sites[index] })}
+        </Button>
+      ))}
+    </>
+  );
+}
+
+/** What names each of the sign-in pages `pages` to the user: its host, and its path too where another page shares it. */
+function pageLabels(pages: readonly string[]): string[] {
+  const urls = pages.map((page) => new URL(page));
+
+  return urls.map((url) =>
+    urls.filter((other) => other.host === url.host).length > 1 ? `${url.host}${url.pathname}` : url.host
   );
 }
 
@@ -233,6 +293,73 @@ function RememberedChoices({ id, name, onForget }: RememberedChoicesProps) {
         </li>
       ))}
     </ul>
+  );
+}
+
+interface SignOutButtonProps {
+  plugin: InstalledPlugin;
+  name: string;
+  onSignOut: () => Promise<void>;
+}
+
+/**
+ * The button that signs a plugin out of every site, once the user confirms it, while the plugin declares a sign-in
+ * page.
+ */
+function SignOutButton({ plugin, name, onSignOut }: SignOutButtonProps) {
+  const { t } = useTranslation();
+  const [confirming, setConfirming] = useState(false);
+
+  if (plugin.signIn.length === 0) {
+    return null;
+  }
+
+  return (
+    <>
+      <Button
+        size="s"
+        variant="ghost"
+        color="secondary"
+        aria-label={t('home.plugins.card.signOutLabel', { name })}
+        onClick={() => setConfirming(true)}>
+        {t('home.plugins.card.signOut')}
+      </Button>
+      {confirming && <SignOut name={name} onClose={() => setConfirming(false)} onSignOut={onSignOut} />}
+    </>
+  );
+}
+
+interface SignOutProps {
+  name: string;
+  onClose: () => void;
+  onSignOut: () => Promise<void>;
+}
+
+/** A dialog that asks the user to confirm signing a plugin out of every site, telling what is deleted. */
+function SignOut({ name, onClose, onSignOut }: SignOutProps) {
+  const { t } = useTranslation();
+  const headingId = useId();
+
+  return (
+    <Modal className={classes.dialog} size="s" aria-labelledby={headingId} onClose={onClose}>
+      <Heading id={headingId} tag="h2" size="s">
+        {t('home.plugins.signOut.title', { name })}
+      </Heading>
+      <Text size="s">{t('home.plugins.signOut.text', { name })}</Text>
+      <footer className={classes.footer}>
+        <Button variant="ghost" color="secondary" onClick={onClose}>
+          {t('home.plugins.signOut.cancel')}
+        </Button>
+        <Button
+          color="danger"
+          onClick={() => {
+            onClose();
+            void onSignOut();
+          }}>
+          {t('home.plugins.signOut.confirm')}
+        </Button>
+      </footer>
+    </Modal>
   );
 }
 

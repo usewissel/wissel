@@ -4,6 +4,7 @@ import { toHttpResponse } from '../plugin/http-response.js';
 import type { HttpResponse } from '../plugin/http-response.js';
 import type { ChooseRequest, Context, SettingsOf } from '../plugin/plugin.js';
 import { createText } from '../plugin/texts.js';
+import { signInPage } from '../rules/sign-in.js';
 import { sitesAllow } from '../rules/sites.js';
 import { translationProblems } from '../rules/texts.js';
 import { parseContextCall } from '../schemas/context/calls.js';
@@ -76,6 +77,13 @@ export interface TestContextOptions<S> {
   /** Plays the user at the picker: the id of the option to choose, or `null` to dismiss it. */
   choose?: (request: ChooseRequestData) => string | null | Promise<string | null>;
 
+  /**
+   * Plays the user asked to sign in on `page`, the sign-in page the host opens: `ctx.ui.signIn` resolves once it does,
+   * as once the user closes the sign-in window or declines. A test that has the user sign in changes what its `http`
+   * answers from then on.
+   */
+  signIn?: (page: string) => void | Promise<void>;
+
   /** The item keys the history holds as downloaded. */
   downloaded?: readonly string[];
 }
@@ -89,6 +97,9 @@ export interface TestContext<S extends SettingsOf<S> = SettingsValues> {
 
   /** What the plugin asked the user to choose from, as the picker shows it. */
   readonly choices: ChooseRequestData[];
+
+  /** The sign-in pages the plugin asked the user to sign in on, in the order it asked. */
+  readonly signIns: string[];
 
   /**
    * The downloads the plugin queued. None of them is ever over, so a plugin that queues more than the host's queue
@@ -135,6 +146,7 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
   const test: TestContext<S> = {
     requests: [],
     choices: [],
+    signIns: [],
     downloads: [],
     files: new Map(),
     storage,
@@ -172,6 +184,19 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
             return id === null ? null : findOption(request.options, id);
           });
         },
+
+        signIn: (page) =>
+          asHostCall(signal, async () => {
+            const url = signInPageOf(manifest, parse('ui.signIn', page));
+
+            test.signIns.push(url);
+
+            if (options.signIn === undefined) {
+              throw new Error('ctx.ui.signIn was called, but the test context was given no signIn');
+            }
+
+            await options.signIn(url);
+          }),
       },
 
       downloads: {
@@ -464,6 +489,39 @@ function checkSite(manifest: Manifest | undefined, call: string, url: string): v
       message: `${call} was refused: ${url} is not on a site the plugin declares`,
     });
   }
+}
+
+/**
+ * The sign-in page the host opens for `page`, as `ctx.ui.signIn` asks for it: with a manifest, the one among its sign-in
+ * pages that `signInPage` gives, refused as the host refuses it when there is none; without one, `page` itself.
+ */
+function signInPageOf(manifest: Manifest | undefined, page: string | undefined): string {
+  if (manifest === undefined) {
+    if (page === undefined) {
+      throw new Error(
+        'ctx.ui.signIn was called with no page, and the test context was given no manifest to take one from'
+      );
+    }
+
+    return page;
+  }
+
+  const url = signInPage(
+    manifest.permissions.signIn.map((declared) => declared.url),
+    page
+  );
+
+  if (url === undefined) {
+    throw createHostError({
+      code: 'forbidden',
+      message:
+        page === undefined
+          ? 'ctx.ui.signIn was refused: the plugin declares no sign-in page'
+          : `ctx.ui.signIn was refused: ${page} is not a sign-in page the plugin declares`,
+    });
+  }
+
+  return url;
 }
 
 function findOption<O extends ChoiceOption>(options: readonly O[], id: string): O {

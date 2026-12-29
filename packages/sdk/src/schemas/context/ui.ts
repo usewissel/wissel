@@ -1,6 +1,6 @@
 import * as z from 'zod';
 
-import { addRepeatIssues, httpUrlSchema } from '../common.js';
+import { addRepeatIssues, httpsUrlSchema, httpUrlSchema } from '../common.js';
 
 /**
  * A variant offered in the picker. Its id is unique among the options and names the same variant from one link to
@@ -47,6 +47,12 @@ export const chooseRequestSchema = z.strictObject({
 
 /** The host's answer: the id of the option the user chose, or `null` if the picker was dismissed. */
 export const chooseResultSchema = z.strictObject({ id: z.string().min(1) }).nullable();
+
+/**
+ * The sign-in page a plugin asks the user to sign in on (`ctx.ui.signIn`): one of the pages its manifest declares, which
+ * the host tells, or none, for the first of them.
+ */
+export const signInPageSchema = httpsUrlSchema.optional();
 
 export type ChoiceOption = z.infer<typeof choiceOptionSchema>;
 

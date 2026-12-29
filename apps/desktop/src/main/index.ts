@@ -10,6 +10,7 @@ import { createPostprocess } from './postprocess';
 import { createRuntime, createSandboxOpener, sandboxScheme } from './runtime';
 import { createPluginSessions } from './sessions';
 import { createPluginStorage, createSettings } from './settings';
+import { createSignIn, createSignInWindowOpener } from './signin';
 import { openDatabase } from './storage';
 import {
   appMenuTemplate,
@@ -32,7 +33,7 @@ if (!app.requestSingleInstanceLock()) {
   protocol.registerSchemesAsPrivileged([hostScheme, sandboxScheme]);
   // Chromium resolves a name a page prefetches past every session's proxy and request filter.
   app.commandLine.appendSwitch('blink-settings', 'dnsPrefetchingEnabled=false');
-  guardWebContents(app);
+  const guard = guardWebContents(app);
 
   app
     .whenReady()
@@ -81,6 +82,16 @@ if (!app.requestSingleInstanceLock()) {
       });
       const settings = createSettings({ database, plugins });
       const pluginStorage = createPluginStorage({ database });
+      const signIn = createSignIn({
+        plugins,
+        openWindow: createSignInWindowOpener({
+          session: (plugin) => sessions.session(plugin),
+          allowNavigation: (contents, allows) => guard.allowNavigation(contents, allows),
+        }),
+        signOut: (plugin) => sessions.signOut(plugin),
+        attention: requestAttention,
+        holdsCookies: (plugin) => sessions.holdsCookies(plugin),
+      });
       const runtime = createRuntime({
         plugins,
         openSandbox: createSandboxOpener((id) => plugins.runnable(id)?.files),
@@ -98,6 +109,7 @@ if (!app.requestSingleInstanceLock()) {
           'storage.delete': (key, { plugin }) => Promise.resolve().then(() => pluginStorage.delete(plugin, key)),
           'storage.keys': (_args, { plugin }) => Promise.resolve().then(() => pluginStorage.keys(plugin)),
           'settings.get': (_args, { plugin }) => Promise.resolve().then(() => settings.values(plugin)),
+          'ui.signIn': (page, run) => signIn.request(page, run),
         },
       });
 
@@ -107,7 +119,7 @@ if (!app.requestSingleInstanceLock()) {
         thumbnail: (token, index) => picker.thumbnail(token, index),
         downloadThumbnail: (id) => downloads.thumbnail(id),
       });
-      registerIpc({ plugins, matching: createMatching(plugins), runtime, picker, downloads, settings });
+      registerIpc({ plugins, matching: createMatching(plugins), runtime, picker, downloads, settings, signIn });
       createHostWindow();
 
       app.on('second-instance', () => showHostWindow());

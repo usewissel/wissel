@@ -4,9 +4,11 @@ import { useTranslation } from 'react-i18next';
 
 import type { OpenPicker } from '../../../../../shared/ipc/pickers';
 import type { Run } from '../../../../../shared/ipc/runs';
+import type { SignInRequest } from '../../../../../shared/ipc/signin';
 import { client, failureMessage } from '../../../../ipc/client';
 import { useHostStore } from '../../../../state/store';
 import { RunPicker } from '../run-picker';
+import { RunSignIn } from '../run-sign-in';
 
 import classes from './plugin-runs.module.css';
 
@@ -18,14 +20,15 @@ const STOPPED = {
 
 /**
  * The last run of each plugin that has one, in the order they started: the plugin, the link it was handed, and where
- * its handling stands, with the first picker the plugin keeps open while it runs; a run that is going on can be
- * cancelled, and one that is over closed.
+ * its handling stands, with the plugin's first request that the user sign in, or else the first picker it keeps open,
+ * while it runs; a run that is going on can be cancelled, and one that is over closed.
  */
 export function PluginRuns() {
   const { t } = useTranslation();
   const runs = useHostStore((state) => state.runs);
   const plugins = useHostStore((state) => state.plugins);
   const pickers = useHostStore((state) => state.pickers);
+  const signIns = useHostStore((state) => state.signIns);
 
   if (runs.length === 0) {
     return null;
@@ -41,6 +44,7 @@ export function PluginRuns() {
           run={run}
           name={names.get(run.plugin) ?? run.plugin}
           picker={pickers.find((picker) => picker.plugin === run.plugin)}
+          signIn={signIns.find((request) => request.plugin === run.plugin)}
         />
       ))}
     </section>
@@ -53,9 +57,11 @@ interface PluginRunProps {
   name: string;
   /** The first picker the run's plugin keeps open, if any. */
   picker?: OpenPicker;
+  /** The first request of the run's plugin that the user sign in, if any. */
+  signIn?: SignInRequest;
 }
 
-function PluginRun({ run, name, picker }: PluginRunProps) {
+function PluginRun({ run, name, picker, signIn }: PluginRunProps) {
   const { t } = useTranslation();
   const [error, setError] = useState<string | null>(null);
   const { status } = run;
@@ -79,8 +85,8 @@ function PluginRun({ run, name, picker }: PluginRunProps) {
         <Text size="xs" color="secondary" className={classes.url} title={run.url}>
           {run.url}
         </Text>
-        {status.kind === 'running' && picker && <RunPicker key={picker.token} picker={picker} name={name} />}
-        {status.kind === 'running' && !picker && (
+        {status.kind === 'running' && <RunRequest picker={picker} signIn={signIn} name={name} />}
+        {status.kind === 'running' && !picker && !signIn && (
           <progress
             className={classes.progress}
             max={1}
@@ -132,6 +138,21 @@ function PluginRun({ run, name, picker }: PluginRunProps) {
       )}
     </article>
   );
+}
+
+interface RunRequestProps {
+  picker?: OpenPicker;
+  signIn?: SignInRequest;
+  name: string;
+}
+
+/** What a running plugin asks of the user first: to sign in, or else to choose in a picker. */
+function RunRequest({ picker, signIn, name }: RunRequestProps) {
+  if (signIn) {
+    return <RunSignIn key={signIn.token} request={signIn} name={name} />;
+  }
+
+  return picker ? <RunPicker key={picker.token} picker={picker} name={name} /> : null;
 }
 
 /** What the plugin of a failed run threw, its name and its message. */

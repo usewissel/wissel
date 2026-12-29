@@ -111,6 +111,8 @@ describe('createContext', () => {
     await expect(ctx.storage.delete('k')).resolves.toBeUndefined();
     await expect(ctx.storage.keys()).resolves.toEqual(['k']);
     await expect(ctx.settings.get()).resolves.toEqual({ quality: 'best' });
+    await expect(ctx.ui.signIn()).resolves.toBeUndefined();
+    await expect(ctx.ui.signIn('https://archive.org/account/login')).resolves.toBeUndefined();
     expect(calls).toEqual([
       { name: 'downloads.enqueue', args: download },
       { name: 'downloads.downloaded', args: ['a', 'b'] },
@@ -120,6 +122,8 @@ describe('createContext', () => {
       { name: 'storage.delete', args: 'k' },
       { name: 'storage.keys', args: undefined },
       { name: 'settings.get', args: undefined },
+      { name: 'ui.signIn', args: undefined },
+      { name: 'ui.signIn', args: 'https://archive.org/account/login' },
     ]);
   });
 });

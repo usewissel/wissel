@@ -21,6 +21,18 @@
   object-fit: contain;
 }
 
+.signIn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-xs);
+}
+
+.signOut {
+  display: flex;
+  align-items: center;
+  gap: var(--uu-space-xs);
+}
+
 .permissions {
   display: flex;
   flex-direction: column;

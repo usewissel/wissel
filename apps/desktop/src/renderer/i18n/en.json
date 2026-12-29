@@ -43,6 +43,11 @@
         "forgetLabel": "Forget the choice {{label}}",
         "settings": "Settings",
         "settingsLabel": "Settings of {{name}}",
+        "signIn": "Sign in",
+        "signInTo": "Sign in to {{site}}",
+        "signInLabel": "Sign in to {{site}} for {{name}}",
+        "signOut": "Sign out",
+        "signOutLabel": "Sign {{name}} out of every site",
         "devTools": "DevTools",
         "devToolsLabel": "Open the DevTools of {{name}}"
       },
@@ -64,6 +69,12 @@
           "other": "This value cannot be saved."
         }
       },
+      "signOut": {
+        "title": "Sign {{name}} out?",
+        "text": "Wissel deletes the cookies and site data that {{name}} keeps, your sign-ins on its sites among them. To use an account through it again, sign in again.",
+        "confirm": "Sign out",
+        "cancel": "Cancel"
+      },
       "removal": {
         "title": "Remove {{name}}?",
         "archive": "Wissel deletes its files.",
@@ -79,6 +90,8 @@
         "replaces": "Replaces version {{version}}, installed from an archive.",
         "replacesFolder": "Replaces version {{version}}, loaded from a folder.",
         "older": "This version is older than the one installed.",
+        "signedIn": "You may be signed in to sites through the installed version. The update takes over its sign-ins, and can act on your behalf on those sites as far as its access allows. If this file does not come from the plugin's author, sign out first.",
+        "signOutFirst": "Sign out before updating",
         "sites": "Sites it can reach",
         "everySite": "Every public site",
         "noSites": "No sites",
@@ -115,6 +128,13 @@
         "remember": "Remember my choice for {{name}}. You can forget it on its card.",
         "close": "Close",
         "closeLabel": "Close what {{name}} asks without choosing"
+      },
+      "signIn": {
+        "label": "{{name}} asks you to sign in",
+        "text": "{{name}} asks you to sign in to {{site}}, and goes on once you close the sign-in window.",
+        "open": "Sign in",
+        "skip": "Skip",
+        "skipLabel": "Let {{name}} go on without signing in"
       }
     }
   },

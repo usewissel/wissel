@@ -66,6 +66,15 @@ export interface PluginSessions {
     signal: AbortSignal,
     receive: (head: StreamHead) => StreamSink
   ): Promise<number>;
+  /** The session of the plugin `plugin`, set up as for its requests, for a window that shows a site's page in it. */
+  session(plugin: string): Promise<Session>;
+  /**
+   * Signs the plugin `plugin` out of every site: deletes everything its session keeps, cookies and the sites' storage
+   * among it (`clearData`), leaving its connections open.
+   */
+  signOut(plugin: string): Promise<void>;
+  /** Whether the session of the plugin `plugin` holds any cookie. */
+  holdsCookies(plugin: string): Promise<boolean>;
 }
 
 export interface PluginSessionsOptions {
@@ -79,8 +88,9 @@ export interface PluginSessionsOptions {
  * partitions (`pluginPartition`), with no HTTP cache. A session sends the User-Agent of the Chrome inside Electron and
  * the user's languages, and makes every connection through a gate of its own (`startGate`), which lets through only
  * the sites the plugin may reach at the time, none while it may not run, and resolves names as the session does. The
- * session's filter cancels every request outside those sites as well. The requests of `ctx.http`, those for the images
- * the host shows from the plugin's sites, and those of the streams of its downloads are made in it with `net.request`
+ * session's filter cancels every request outside those sites as well, and the session refuses every permission a page
+ * in it asks for or is checked against, devices included. The requests of `ctx.http`, those for the images the host
+ * shows from the plugin's sites, and those of the streams of its downloads are made in it with `net.request`
  * (`makeRequest`, `streamRequest`).
  */
 export async function createPluginSessions({ plugins, languages }: PluginSessionsOptions): Promise<PluginSessions> {
@@ -100,6 +110,9 @@ export async function createPluginSessions({ plugins, languages }: PluginSession
     }
 
     ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !filterAllows(sites(), details.url) }));
+    ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    ses.setPermissionCheckHandler(() => false);
+    ses.setDevicePermissionHandler(() => false);
     await ses.setProxy({
       mode: 'fixed_servers',
       proxyRules: `socks5://127.0.0.1:${gate.port}`,
@@ -157,6 +170,15 @@ export async function createPluginSessions({ plugins, languages }: PluginSession
     },
     async stream(plugin, stream, signal, receive) {
       return streamRequest(stream, { ...(await contextOf(plugin, signal)), call: DOWNLOAD_CALL }, receive);
+    },
+    async session(plugin) {
+      return (await sessions.of(plugin)).session;
+    },
+    async signOut(plugin) {
+      await (await sessions.of(plugin)).session.clearData();
+    },
+    async holdsCookies(plugin) {
+      return (await (await sessions.of(plugin)).session.cookies.get({})).length > 0;
     },
   };
 }
