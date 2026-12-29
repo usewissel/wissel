@@ -12,7 +12,7 @@ let currentWindow: BrowserWindow | undefined;
 /**
  * Opens the window of the host interface: a sandboxed renderer with context isolation and no Node, which, as every
  * window that `guardWebContents` guards, opens no window of its own and never leaves its page. In development it loads
- * the page from the dev server.
+ * the page from the dev server; packaged, it has no DevTools.
  */
 export function createHostWindow(): void {
   const hostWindow = new BrowserWindow({
@@ -21,6 +21,7 @@ export function createHostWindow(): void {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      devTools: !app.isPackaged,
     },
   });
 

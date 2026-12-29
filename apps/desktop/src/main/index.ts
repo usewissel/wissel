@@ -1,5 +1,5 @@
 import { basename, join } from 'node:path';
-import { app, dialog, protocol } from 'electron';
+import { app, dialog, Menu, protocol } from 'electron';
 
 import { createDownloads, markQuarantined } from './downloads';
 import { registerIpc } from './ipc';
@@ -12,6 +12,7 @@ import { createPluginSessions } from './sessions';
 import { createPluginStorage, createSettings } from './settings';
 import { openDatabase } from './storage';
 import {
+  appMenuTemplate,
   createHostWindow,
   guardWebContents,
   hostScheme,
@@ -36,6 +37,10 @@ if (!app.requestSingleInstanceLock()) {
   app
     .whenReady()
     .then(async () => {
+      Menu.setApplicationMenu(
+        Menu.buildFromTemplate(appMenuTemplate({ platform: process.platform, packaged: app.isPackaged }))
+      );
+
       const database = openDatabase(join(app.getPath('userData'), 'wissel.db'));
       const plugins = await loadPlugins({
         database,

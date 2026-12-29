@@ -1,3 +1,4 @@
+export { appMenuTemplate } from './app-menu';
 export type { HostImage, HostMedia } from './host-media';
 export { hostScheme } from './host-protocol';
 export { setUpHostSession } from './host-session';
