@@ -90,6 +90,7 @@ if (!app.requestSingleInstanceLock()) {
         }),
         signOut: (plugin) => sessions.signOut(plugin),
         attention: requestAttention,
+        holdsCookies: (plugin) => sessions.holdsCookies(plugin),
       });
       const runtime = createRuntime({
         plugins,

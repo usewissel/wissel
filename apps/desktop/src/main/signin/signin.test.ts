@@ -32,7 +32,7 @@ function setUp() {
   const listeners = new Set<() => void>();
   const windows: TestWindow[] = [];
   const events: string[] = [];
-  const state = { runnable: true, installed: true, failOpen: false };
+  const state = { runnable: true, installed: true, failOpen: false, cookies: false };
   let attentions = 0;
   let changes = 0;
 
@@ -92,6 +92,7 @@ function setUp() {
     attention() {
       attentions += 1;
     },
+    holdsCookies: (plugin) => Promise.resolve(plugin === ARCHIVE && state.cookies),
   });
 
   signIn.onChange(() => {
@@ -229,6 +230,16 @@ describe('createSignIn', () => {
 
     await expect(signIn.signOut(ARCHIVE)).rejects.toThrow(`No plugin ${ARCHIVE} is installed`);
     expect(events).toEqual([`signed out ${ARCHIVE}`]);
+  });
+
+  it('tells that a plugin may be signed in while its session holds a cookie', async () => {
+    const { signIn, state } = setUp();
+
+    expect(await signIn.mayBeSignedIn(ARCHIVE)).toBe(false);
+
+    state.cookies = true;
+
+    expect(await signIn.mayBeSignedIn(ARCHIVE)).toBe(true);
   });
 
   it('closes the window once the plugin may no longer run, and leaves it open while it may', async () => {

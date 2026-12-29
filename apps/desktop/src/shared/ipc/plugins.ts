@@ -60,8 +60,19 @@ const reviewSchema = z.object({
     z.object({ kind: z.literal('archive'), file: z.string() }),
     z.object({ kind: z.literal('folder'), path: z.string() }),
   ]),
-  /** The installed plugin with the same id, which installing this one replaces. */
-  replaces: z.object({ version: z.string(), source: z.enum(['archive', 'folder']), older: z.boolean() }).nullable(),
+  /**
+   * The installed plugin with the same id, which installing this one replaces; `signIn` tells whether installing it
+   * hands this one the installed plugin's sign-ins, as it does unless that plugin has no sign-in page granted or this
+   * one comes from the folder it is loaded from.
+   */
+  replaces: z
+    .object({ version: z.string(), source: z.enum(['archive', 'folder']), older: z.boolean(), signIn: z.boolean() })
+    .nullable(),
+  /**
+   * Whether the installed plugin's sign-ins pass to this one and it may be signed in to sites: its session holds a
+   * cookie. Installing this one then lets it act on the user's behalf on those sites, as far as its permissions allow.
+   */
+  signedIn: z.boolean(),
   /**
    * The permissions the plugin asks for: its sites on the user's own computer or in the local network apart, in
    * `localSites`; a site of `*` stands for every public site.

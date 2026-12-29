@@ -1,6 +1,8 @@
 import type { IpcMain, WebFrameMain } from 'electron';
 
-import type { Plugins } from '../plugins';
+import type { CallResult } from '../../shared/ipc/contract';
+import type { Plugins, ReviewOutcome } from '../plugins';
+import type { SignIn } from '../signin';
 
 import { handleCall } from './calls';
 import type { Mirror } from './mirror';
@@ -20,25 +22,39 @@ export function mirrorPlugins(mirror: Mirror, plugins: Pick<Plugins, 'list' | 'o
 
 /**
  * Handles the interface's calls about plugins with `plugins`, accepting them from the frames `isHostFrame` accepts.
- * Choosing an archive or a folder opens one of `dialogs`, and a choice the user cancels answers as cancelled.
+ * Choosing an archive or a folder opens one of `dialogs`, and a choice the user cancels answers as cancelled. A plugin
+ * held for review tells whether the installed plugin it replaces may be signed in to sites, as `signIn` tells, when
+ * installing it hands it that plugin's sign-ins.
  */
 export function handlePluginCalls(
   ipcMain: Pick<IpcMain, 'handle'>,
   isHostFrame: (frame: WebFrameMain | null) => boolean,
-  plugins: Plugins,
+  { plugins, signIn }: { plugins: Plugins; signIn: Pick<SignIn, 'mayBeSignedIn'> },
   dialogs: PluginDialogs
 ): void {
+  /** `outcome` as the interface shows it: a plugin held for review with whether it takes over sign-ins. */
+  async function shown(outcome: ReviewOutcome): Promise<CallResult<'plugins:review'>> {
+    if (outcome.kind !== 'review') {
+      return outcome;
+    }
+
+    const { review } = outcome;
+    const signedIn = review.replaces?.signIn === true && (await signIn.mayBeSignedIn(review.id));
+
+    return { kind: 'review', review: { ...review, signedIn } };
+  }
+
   handleCall(ipcMain, 'plugins:choose-archive', isHostFrame, async () => {
     const file = await dialogs.chooseArchive();
 
-    return file === undefined ? CANCELLED : plugins.reviewArchive(file);
+    return file === undefined ? CANCELLED : shown(await plugins.reviewArchive(file));
   });
   handleCall(ipcMain, 'plugins:choose-folder', isHostFrame, async () => {
     const folder = await dialogs.chooseFolder();
 
-    return folder === undefined ? CANCELLED : plugins.reviewFolder(folder);
+    return folder === undefined ? CANCELLED : shown(await plugins.reviewFolder(folder));
   });
-  handleCall(ipcMain, 'plugins:review', isHostFrame, ({ id }) => plugins.reviewInstalled(id));
+  handleCall(ipcMain, 'plugins:review', isHostFrame, async ({ id }) => shown(await plugins.reviewInstalled(id)));
   handleCall(ipcMain, 'plugins:install', isHostFrame, ({ token }) => plugins.install(token));
   handleCall(ipcMain, 'plugins:dismiss', isHostFrame, ({ token }) => plugins.dismiss(token));
   handleCall(ipcMain, 'plugins:set-enabled', isHostFrame, ({ id, enabled }) => plugins.setEnabled(id, enabled));

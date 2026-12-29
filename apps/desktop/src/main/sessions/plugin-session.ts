@@ -73,6 +73,8 @@ export interface PluginSessions {
    * among it (`clearData`), leaving its connections open.
    */
   signOut(plugin: string): Promise<void>;
+  /** Whether the session of the plugin `plugin` holds any cookie. */
+  holdsCookies(plugin: string): Promise<boolean>;
 }
 
 export interface PluginSessionsOptions {
@@ -174,6 +176,9 @@ export async function createPluginSessions({ plugins, languages }: PluginSession
     },
     async signOut(plugin) {
       await (await sessions.of(plugin)).session.clearData();
+    },
+    async holdsCookies(plugin) {
+      return (await (await sessions.of(plugin)).session.cookies.get({})).length > 0;
     },
   };
 }

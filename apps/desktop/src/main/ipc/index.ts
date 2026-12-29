@@ -58,7 +58,7 @@ export function registerIpc({ plugins, matching, runtime, picker, downloads, set
   mirrorSignIns(mirror, signIn);
   mirrorDownloads(mirror, downloads);
   handleCall(ipcMain, 'state:snapshot', isHostFrame, () => mirror.snapshot());
-  handlePluginCalls(ipcMain, isHostFrame, plugins, pluginDialogs);
+  handlePluginCalls(ipcMain, isHostFrame, { plugins, signIn }, pluginDialogs);
   handleLinkCalls(ipcMain, isHostFrame, matching);
   handleRunCalls(ipcMain, isHostFrame, runtime, matching);
   handlePickerCalls(ipcMain, isHostFrame, picker);

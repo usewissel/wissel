@@ -66,6 +66,11 @@ export interface SignIn {
   skip(token: string): void;
   /** Closes the sign-in window of the plugin `plugin`, if it is open, then signs the plugin out of every site. */
   signOut(plugin: string): Promise<void>;
+  /**
+   * Whether the plugin `plugin` may be signed in to sites: its session holds a cookie, as it does once the user signed
+   * in through it, and as it may once a site answered a request of the plugin's with one.
+   */
+  mayBeSignedIn(plugin: string): Promise<boolean>;
 }
 
 export interface SignInOptions {
@@ -75,6 +80,8 @@ export interface SignInOptions {
   signOut(plugin: string): Promise<void>;
   /** Draws the user's attention to a request to sign in that just came. */
   attention(): void;
+  /** Whether the session of the plugin `plugin` holds any cookie. */
+  holdsCookies(plugin: string): Promise<boolean>;
 }
 
 interface Entry extends SignInRequest {
@@ -87,7 +94,7 @@ interface Entry extends SignInRequest {
  * plugin may no longer run, and the plugins' requests to sign in, in the order they made them. A window goes only to
  * `https:` addresses on the sites the plugin may reach at the time.
  */
-export function createSignIn({ plugins, openWindow, signOut, attention }: SignInOptions): SignIn {
+export function createSignIn({ plugins, openWindow, signOut, attention, holdsCookies }: SignInOptions): SignIn {
   const windows = new Map<string, Promise<SignInWindow>>();
   const entries: Entry[] = [];
   const listeners = new Set<() => void>();
@@ -233,6 +240,7 @@ export function createSignIn({ plugins, openWindow, signOut, attention }: SignIn
 
       await signOut(plugin);
     },
+    mayBeSignedIn: (plugin) => holdsCookies(plugin),
   };
 }
 

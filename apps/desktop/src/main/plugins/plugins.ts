@@ -108,8 +108,12 @@ export interface Review {
   id: string;
   details: PluginDetails;
   source: { kind: 'archive'; file: string } | { kind: 'folder'; path: string };
-  /** The installed plugin with the same id, which installing this one replaces. */
-  replaces: { version: string; source: 'archive' | 'folder'; older: boolean } | null;
+  /**
+   * The installed plugin with the same id, which installing this one replaces. `signIn` tells whether installing it
+   * hands this one the sign-ins of the installed plugin: the user granted that plugin sign-in pages, and this one comes
+   * from elsewhere than the folder that plugin is loaded from.
+   */
+  replaces: { version: string; source: 'archive' | 'folder'; older: boolean; signIn: boolean } | null;
   permissions: MarkedPermissions;
 }
 
@@ -254,7 +258,7 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
       id: manifest.id,
       details: detailsOf(plugin, languages),
       source: source.kind === 'archive' ? { kind: 'archive', file: basename(source.file) } : source,
-      replaces: existing ? replaced(existing, manifest.version) : null,
+      replaces: existing ? replaced(existing, manifest.version, source) : null,
       permissions: markPermissions(existing?.record.grantedPermissions, manifest.permissions),
     };
   }
@@ -587,13 +591,21 @@ function detailsOf(plugin: CheckedPlugin, languages: readonly string[]): PluginD
 }
 
 /**
- * The installed plugin `existing` as a review tells of it: its version, which is that of its files if they pass the
- * check and the one the user agreed to otherwise; its source; and whether `version` is older.
+ * The installed plugin `existing` as a review of the plugin of `version` from `source` tells of it: its version, which
+ * is that of its files if they pass the check and the one the user agreed to otherwise; its source; whether `version`
+ * is older; and whether its sign-ins pass to the plugin from `source`, which they do unless the user granted it no
+ * sign-in page or `source` is the folder it is loaded from.
  */
-function replaced({ record, check }: Entry, version: string): Review['replaces'] {
+function replaced({ record, check }: Entry, version: string, source: Pending['source']): Review['replaces'] {
   const installed = check.ok ? check.plugin.manifest.version : record.version;
+  const sameFolder = source.kind === 'folder' && record.source === 'folder' && record.path === source.path;
 
-  return { version: installed, source: record.source, older: compareCores(version, installed) < 0 };
+  return {
+    version: installed,
+    source: record.source,
+    older: compareCores(version, installed) < 0,
+    signIn: record.grantedPermissions.signIn.length > 0 && !sameFolder,
+  };
 }
 
 /** Compares the major, minor and patch versions of `a` and `b`, leaving their pre-release and build out. */

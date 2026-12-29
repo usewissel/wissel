@@ -289,6 +289,39 @@ describe('loadPlugins', () => {
     ]);
   });
 
+  it('tells whether a plugin under review takes over the sign-ins of the one installed', async () => {
+    const plugins = await setUp().open();
+    const signingIn = {
+      'manifest.json': {
+        ...manifest,
+        permissions: { sites: ['archive.org'], signIn: [{ url: 'https://archive.org/account/login' }] },
+      },
+    };
+    const folder = await writeFolder('plugin', signingIn);
+    const takesOver = async (review: Promise<ReviewOutcome>) => {
+      const outcome = await review;
+
+      plugins.dismiss(tokenOf(outcome));
+
+      return outcome.kind === 'review' && outcome.review.replaces?.signIn;
+    };
+
+    await install(plugins, plugins.reviewFolder(folder));
+
+    expect(await takesOver(plugins.reviewInstalled(ID))).toBe(false);
+    expect(await takesOver(plugins.reviewFolder(folder))).toBe(false);
+    expect(await takesOver(plugins.reviewFolder(await writeFolder('another', signingIn)))).toBe(true);
+    expect(await takesOver(plugins.reviewArchive(await writeArchive('plugin.wissel', signingIn)))).toBe(true);
+
+    await install(plugins, plugins.reviewArchive(await writeArchive('plugin.wissel', signingIn)));
+
+    expect(await takesOver(plugins.reviewArchive(await writeArchive('update.wissel', signingIn)))).toBe(true);
+
+    await install(plugins, plugins.reviewArchive(await writeArchive('without.wissel')));
+
+    expect(await takesOver(plugins.reviewArchive(await writeArchive('again.wissel', signingIn)))).toBe(false);
+  });
+
   it('tells that a plugin under review is older than the one installed', async () => {
     const plugins = await setUp().open();
 

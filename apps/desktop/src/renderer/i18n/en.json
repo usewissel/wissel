@@ -90,6 +90,8 @@
         "replaces": "Replaces version {{version}}, installed from an archive.",
         "replacesFolder": "Replaces version {{version}}, loaded from a folder.",
         "older": "This version is older than the one installed.",
+        "signedIn": "You may be signed in to sites through the installed version. The update takes over its sign-ins, and can act on your behalf on those sites as far as its access allows. If this file does not come from the plugin's author, sign out first.",
+        "signOutFirst": "Sign out before updating",
         "sites": "Sites it can reach",
         "everySite": "Every public site",
         "noSites": "No sites",
