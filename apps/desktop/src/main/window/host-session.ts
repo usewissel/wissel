@@ -9,8 +9,8 @@ import { HOST_SCHEME, serveHostFile } from './host-protocol';
 
 /**
  * Serves the host protocol in the host interface's session alone: the built interface, and the images the host holds
- * from `media`. Refuses every permission the session is asked for or checked against. Called once, when the app is
- * ready.
+ * from `media`. Refuses every permission the session is asked for or checked against, devices included. Called once,
+ * when the app is ready.
  */
 export function setUpHostSession(media: HostMedia): void {
   const root = join(import.meta.dirname, '../renderer');
@@ -21,4 +21,5 @@ export function setUpHostSession(media: HostMedia): void {
   );
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
+  session.defaultSession.setDevicePermissionHandler(() => false);
 }
