@@ -33,6 +33,8 @@ export const installedPluginSchema = z.object({
   ]),
   /** Whether the plugin's files declare settings, which they do only while they pass the check. */
   hasSettings: z.boolean(),
+  /** The sign-in pages the plugin's files declare, none while they do not pass the check. */
+  signIn: z.array(z.string()),
   /** A number that grows whenever the plugin's files are read again, and never repeats for an id while the app runs. */
   revision: z.number().int().nonnegative(),
 });

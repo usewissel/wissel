@@ -201,6 +201,7 @@ describe('loadPlugins', () => {
       details,
       status: { kind: 'ready' },
       hasSettings: false,
+      signIn: [],
       revision: 1,
     };
 
@@ -315,6 +316,7 @@ describe('loadPlugins', () => {
         details,
         status: { kind: 'ready' },
         hasSettings: false,
+        signIn: [],
         revision: 1,
       },
     ]);
@@ -641,6 +643,7 @@ describe('loadPlugins', () => {
       source: 'folder',
       main: 'plugin.js',
       sites: ['archive.org'],
+      signIn: [],
     });
     expect(code?.ok && new TextDecoder().decode(code.bytes)).toBe('export default {};');
 
@@ -665,6 +668,31 @@ describe('loadPlugins', () => {
 
     expect(plugins.runnable(ID)).toMatchObject({ revision: 4 });
     expect((await open({ appVersion: '0.2.0' })).runnable(ID)).toBeUndefined();
+  });
+
+  it('gives the sign-in pages of a plugin to run, and of its card while its files pass the check', async () => {
+    const { watchers, open } = setUp();
+    const plugins = await open();
+    const folder = await writeFolder('plugin', {
+      'manifest.json': {
+        ...manifest,
+        permissions: { sites: ['archive.org'], signIn: [{ url: 'https://archive.org/account/login' }] },
+      },
+    });
+
+    await install(plugins, plugins.reviewFolder(folder));
+
+    expect(plugins.runnable(ID)).toMatchObject({ signIn: ['https://archive.org/account/login'] });
+    expect(plugins.list()).toMatchObject([{ signIn: ['https://archive.org/account/login'] }]);
+
+    await plugins.setEnabled(ID, false);
+
+    expect(plugins.list()).toMatchObject([{ signIn: ['https://archive.org/account/login'] }]);
+
+    await writeFile(join(folder, 'manifest.json'), '{');
+    await watchers.get(folder)?.();
+
+    expect(plugins.list()).toMatchObject([{ signIn: [] }]);
   });
 
   it('tells whether a plugin to run is loaded from a folder or from a copy of an archive', async () => {

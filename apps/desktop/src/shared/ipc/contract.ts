@@ -146,6 +146,13 @@ export const calls = {
   },
   /** Deletes every value saved for the plugin's settings, which then have their defaults. */
   'settings:reset': { args: pluginIdSchema, result: z.void() },
+  /**
+   * Opens the plugin's sign-in window at the sign-in page, or at the first the plugin declares, or brings the window to
+   * the front if it is open; refused while the plugin may not run, and for a page it does not declare.
+   */
+  'sign-in:open': { args: z.strictObject({ id: z.string(), page: z.string().optional() }), result: z.void() },
+  /** Closes the plugin's sign-in window, if it is open, and signs the plugin out of every site. */
+  'sign-in:sign-out': { args: pluginIdSchema, result: z.void() },
 } satisfies Record<string, { args: z.ZodType; result: z.ZodType }>;
 
 /** The events the main process sends to the interface: the schema of each event's payload. */

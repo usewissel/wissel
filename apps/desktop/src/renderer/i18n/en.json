@@ -43,6 +43,11 @@
         "forgetLabel": "Forget the choice {{label}}",
         "settings": "Settings",
         "settingsLabel": "Settings of {{name}}",
+        "signIn": "Sign in",
+        "signInTo": "Sign in to {{site}}",
+        "signInLabel": "Sign in to {{site}} for {{name}}",
+        "signOut": "Sign out",
+        "signOutLabel": "Sign {{name}} out of every site",
         "devTools": "DevTools",
         "devToolsLabel": "Open the DevTools of {{name}}"
       },
@@ -63,6 +68,12 @@
           "wholeAtMost": "Enter a whole number of at most {{max}}.",
           "other": "This value cannot be saved."
         }
+      },
+      "signOut": {
+        "title": "Sign {{name}} out?",
+        "text": "Wissel deletes the cookies and site data that {{name}} keeps, your sign-ins on its sites among them. To use an account through it again, sign in again.",
+        "confirm": "Sign out",
+        "cancel": "Cancel"
       },
       "removal": {
         "title": "Remove {{name}}?",

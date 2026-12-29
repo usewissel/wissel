@@ -10,6 +10,7 @@ import { createPostprocess } from './postprocess';
 import { createRuntime, createSandboxOpener, sandboxScheme } from './runtime';
 import { createPluginSessions } from './sessions';
 import { createPluginStorage, createSettings } from './settings';
+import { createSignIn, createSignInWindowOpener } from './signin';
 import { openDatabase } from './storage';
 import {
   appMenuTemplate,
@@ -32,7 +33,7 @@ if (!app.requestSingleInstanceLock()) {
   protocol.registerSchemesAsPrivileged([hostScheme, sandboxScheme]);
   // Chromium resolves a name a page prefetches past every session's proxy and request filter.
   app.commandLine.appendSwitch('blink-settings', 'dnsPrefetchingEnabled=false');
-  guardWebContents(app);
+  const guard = guardWebContents(app);
 
   app
     .whenReady()
@@ -101,13 +102,22 @@ if (!app.requestSingleInstanceLock()) {
         },
       });
 
+      const signIn = createSignIn({
+        plugins,
+        openWindow: createSignInWindowOpener({
+          session: (plugin) => sessions.session(plugin),
+          allowNavigation: (contents, allows) => guard.allowNavigation(contents, allows),
+        }),
+        signOut: (plugin) => sessions.signOut(plugin),
+      });
+
       setUpHostSession({
         icon: (id) => plugins.icon(id),
         reviewIcon: (token) => plugins.reviewIcon(token),
         thumbnail: (token, index) => picker.thumbnail(token, index),
         downloadThumbnail: (id) => downloads.thumbnail(id),
       });
-      registerIpc({ plugins, matching: createMatching(plugins), runtime, picker, downloads, settings });
+      registerIpc({ plugins, matching: createMatching(plugins), runtime, picker, downloads, settings, signIn });
       createHostWindow();
 
       app.on('second-instance', () => showHostWindow());

@@ -24,14 +24,19 @@ describe('filterAllows', () => {
     expect(filterAllows(['*'], 'http://192.168.1.1/')).toBe(false);
   });
 
-  it.each([
-    'ws://archive.org/',
-    'wss://archive.org/',
-    'ftp://archive.org/',
-    'file:///etc/passwd',
-    'data:,x',
-    'not a url',
-  ])('cancels %j, which is no http or https address', (url) => {
-    expect(filterAllows(['*', 'localhost'], url)).toBe(false);
+  it('lets a WebSocket through to the sites, as http and https, and cancels one to any other', () => {
+    const sites = ['archive.org', '*.archive.org'];
+
+    expect(filterAllows(sites, 'wss://archive.org/socket')).toBe(true);
+    expect(filterAllows(sites, 'ws://ws.archive.org:8080/')).toBe(true);
+    expect(filterAllows(sites, 'wss://example.com/')).toBe(false);
+    expect(filterAllows(['*'], 'ws://127.0.0.1/')).toBe(false);
   });
+
+  it.each(['ftp://archive.org/', 'file:///etc/passwd', 'data:,x', 'blob:https://archive.org/x', 'not a url'])(
+    'cancels %j, which is no address of the web or of a WebSocket',
+    (url) => {
+      expect(filterAllows(['*', 'localhost', 'archive.org'], url)).toBe(false);
+    }
+  );
 });

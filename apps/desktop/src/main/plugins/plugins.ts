@@ -46,6 +46,8 @@ export interface InstalledPlugin {
   status: PluginStatus;
   /** Whether the plugin's files declare settings, which they do only while they pass the check. */
   hasSettings: boolean;
+  /** The sign-in pages the plugin's files declare, none while they do not pass the check. */
+  signIn: string[];
   /**
    * A number that grows whenever the plugin's files are read again. It comes from one counter for every plugin, so
    * it never repeats for an id while the host runs, not even for a plugin removed and installed again.
@@ -71,6 +73,8 @@ export interface RunnablePlugin {
   files: PluginFiles;
   /** The sites its manifest declares, which the user has granted. */
   sites: readonly string[];
+  /** The sign-in pages its manifest declares, which the user has granted. */
+  signIn: readonly string[];
 }
 
 /** The settings an installed plugin declares, and their texts in the user's language. */
@@ -333,6 +337,7 @@ export async function loadPlugins(options: PluginsOptions): Promise<Plugins> {
         main,
         files: entry.files,
         sites: permissions.sites,
+        signIn: permissions.signIn.map(({ url }) => url),
       };
     },
     settings(id) {
@@ -500,6 +505,7 @@ function installedPlugin(entry: Entry, languages: readonly string[]): InstalledP
     details: plugin ? detailsOf(plugin, languages) : null,
     status: statusOf(record, check),
     hasSettings: plugin !== undefined && plugin.manifest.settings.length > 0,
+    signIn: plugin?.manifest.permissions.signIn.map(({ url }) => url) ?? [],
     revision: entry.revision,
   };
 }

@@ -80,7 +80,7 @@ function setUp(options: { closeWith?: () => Promise<void>; failOpen?: boolean; h
       if (revision === undefined) {
         runnable.delete(id);
       } else {
-        runnable.set(id, { id, revision, source, main: 'plugin.js', files: {} as PluginFiles, sites: [] });
+        runnable.set(id, { id, revision, source, main: 'plugin.js', files: {} as PluginFiles, sites: [], signIn: [] });
       }
 
       for (const listener of listeners) {
