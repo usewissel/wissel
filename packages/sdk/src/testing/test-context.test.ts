@@ -226,6 +226,37 @@ describe('createTestContext', () => {
     );
   });
 
+  it('asks the user to sign in on the first sign-in page or on the one asked for, and answers as the test has them', async () => {
+    const pages = [{ url: 'https://archive.org/account/login' }, { url: 'https://login.archive.org/' }];
+    let signedIn = false;
+    const test = createTestContext({
+      manifest: { ...manifest, permissions: { ...manifest.permissions, signIn: pages } },
+      signIn: () => {
+        signedIn = true;
+      },
+      http: () => ({ status: signedIn ? 200 : 403 }),
+    });
+
+    expect((await test.ctx.http.get('https://archive.org/download/x/private.pdf')).status).toBe(403);
+
+    await test.ctx.ui.signIn();
+    await test.ctx.ui.signIn('https://LOGIN.archive.org');
+
+    expect(test.signIns).toEqual(['https://archive.org/account/login', 'https://login.archive.org/']);
+    expect((await test.ctx.http.get('https://archive.org/download/x/private.pdf')).status).toBe(200);
+  });
+
+  it('signs in on the page asked for without a manifest, and rejects a sign-in still waiting once the test cancels', async () => {
+    const test = createTestContext({ signIn: () => new Promise<void>(() => undefined) });
+    const waiting = test.ctx.ui.signIn('https://archive.org/account/login');
+
+    await Promise.resolve();
+    test.abort();
+
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+    expect(test.signIns).toEqual(['https://archive.org/account/login']);
+  });
+
   it('answers the requests with a response the host could give', async () => {
     const test = createTestContext({
       http: () => ({
@@ -453,6 +484,37 @@ describe('createTestContext', () => {
       });
     });
 
+    it('a sign-in page the plugin does not declare, and a sign-in when it declares none, as forbidden', async () => {
+      const signIn = { url: 'https://archive.org/account/login' };
+      const declaring = createTestContext({
+        manifest: { ...manifest, permissions: { ...manifest.permissions, signIn: [signIn] } },
+        signIn: () => undefined,
+      });
+      const declaringNone = createTestContext({ manifest, signIn: () => undefined });
+
+      await expect(declaring.ctx.ui.signIn('https://archive.org/account/signup')).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'forbidden',
+        message:
+          'ctx.ui.signIn was refused: https://archive.org/account/signup is not a sign-in page the plugin declares',
+      });
+      await expect(declaringNone.ctx.ui.signIn()).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'forbidden',
+        message: 'ctx.ui.signIn was refused: the plugin declares no sign-in page',
+      });
+      expect([...declaring.signIns, ...declaringNone.signIns]).toEqual([]);
+    });
+
+    it('a sign-in page that is no https address, as invalid', async () => {
+      await expect(
+        createTestContext({ signIn: () => undefined }).ctx.ui.signIn('http://archive.org/')
+      ).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'invalid',
+      });
+    });
+
     it('progress out of range, by throwing where the host would drop it', () => {
       expect(() => test.ctx.progress({ fraction: 2 })).toThrow(/^ctx\.progress was refused/);
     });
@@ -476,12 +538,18 @@ describe('createTestContext', () => {
     await expect(test.ctx.http.get('https://a.org/')).rejects.toBe(refusal);
   });
 
-  it('says so when a test gives no answer for a request or the picker', async () => {
+  it('says so when a test gives no answer for a request, the picker or a sign-in, or no page to sign in on', async () => {
     const test = createTestContext();
 
     await expect(test.ctx.http.get('https://a.org/')).rejects.toThrow('the test context was given no http');
     await expect(test.ctx.ui.choose({ options: [{ id: 'a', label: 'A' }] })).rejects.toThrow(
       'the test context was given no choose'
+    );
+    await expect(test.ctx.ui.signIn('https://archive.org/account/login')).rejects.toThrow(
+      'the test context was given no signIn'
+    );
+    await expect(createTestContext({ signIn: () => undefined }).ctx.ui.signIn()).rejects.toThrow(
+      'the test context was given no manifest to take one from'
     );
   });
 

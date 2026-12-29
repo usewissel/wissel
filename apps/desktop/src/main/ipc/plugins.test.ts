@@ -27,7 +27,17 @@ describe('mirrorPlugins', () => {
   it('sends the slice of the plugins whole whenever they change', () => {
     const changes: StateChange[] = [];
     const mirror = createMirror(
-      { app, plugins: [], runs: [], pickers: [], remembered: [], downloads: [], transfers: [], history: 0 },
+      {
+        app,
+        plugins: [],
+        runs: [],
+        pickers: [],
+        remembered: [],
+        signIns: [],
+        downloads: [],
+        transfers: [],
+        history: 0,
+      },
       (change) => changes.push(change)
     );
     let installed: InstalledPlugin[] = [];

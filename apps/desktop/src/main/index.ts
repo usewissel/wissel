@@ -82,6 +82,15 @@ if (!app.requestSingleInstanceLock()) {
       });
       const settings = createSettings({ database, plugins });
       const pluginStorage = createPluginStorage({ database });
+      const signIn = createSignIn({
+        plugins,
+        openWindow: createSignInWindowOpener({
+          session: (plugin) => sessions.session(plugin),
+          allowNavigation: (contents, allows) => guard.allowNavigation(contents, allows),
+        }),
+        signOut: (plugin) => sessions.signOut(plugin),
+        attention: requestAttention,
+      });
       const runtime = createRuntime({
         plugins,
         openSandbox: createSandboxOpener((id) => plugins.runnable(id)?.files),
@@ -99,16 +108,8 @@ if (!app.requestSingleInstanceLock()) {
           'storage.delete': (key, { plugin }) => Promise.resolve().then(() => pluginStorage.delete(plugin, key)),
           'storage.keys': (_args, { plugin }) => Promise.resolve().then(() => pluginStorage.keys(plugin)),
           'settings.get': (_args, { plugin }) => Promise.resolve().then(() => settings.values(plugin)),
+          'ui.signIn': (page, run) => signIn.request(page, run),
         },
-      });
-
-      const signIn = createSignIn({
-        plugins,
-        openWindow: createSignInWindowOpener({
-          session: (plugin) => sessions.session(plugin),
-          allowNavigation: (contents, allows) => guard.allowNavigation(contents, allows),
-        }),
-        signOut: (plugin) => sessions.signOut(plugin),
       });
 
       setUpHostSession({

@@ -126,6 +126,13 @@
         "remember": "Remember my choice for {{name}}. You can forget it on its card.",
         "close": "Close",
         "closeLabel": "Close what {{name}} asks without choosing"
+      },
+      "signIn": {
+        "label": "{{name}} asks you to sign in",
+        "text": "{{name}} asks you to sign in to {{site}}, and goes on once you close the sign-in window.",
+        "open": "Sign in",
+        "skip": "Skip",
+        "skipLabel": "Let {{name}} go on without signing in"
       }
     }
   },

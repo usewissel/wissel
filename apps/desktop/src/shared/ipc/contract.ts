@@ -12,6 +12,7 @@ import { openPickerSchema, rememberedChoiceSchema } from './pickers';
 import { installedPluginSchema, reviewOutcomeSchema } from './plugins';
 import { runSchema } from './runs';
 import { settingsFieldSchema, settingValueSchema } from './settings';
+import { signInRequestSchema } from './signin';
 
 const revisionSchema = z.number().int().nonnegative();
 
@@ -24,6 +25,8 @@ const runsSchema = z.array(runSchema);
 const pickersSchema = z.array(openPickerSchema);
 
 const rememberedSchema = z.array(rememberedChoiceSchema);
+
+const signInsSchema = z.array(signInRequestSchema);
 
 const downloadsSchema = z.array(queuedItemSchema);
 
@@ -43,6 +46,8 @@ const stateSnapshotSchema = z.object({
   pickers: z.object({ revision: revisionSchema, value: pickersSchema }),
   /** The answers the user asked the picker to remember, in the order they were first remembered. */
   remembered: z.object({ revision: revisionSchema, value: rememberedSchema }),
+  /** The plugins' requests that the user sign in, waiting now, in the order the plugins made them. */
+  signIns: z.object({ revision: revisionSchema, value: signInsSchema }),
   /** The items of the download queue, in the order they were queued. */
   downloads: z.object({ revision: revisionSchema, value: downloadsSchema }),
   /** How far the items downloading have got, told at most every 100 ms. */
@@ -58,6 +63,7 @@ const stateChangeSchema = z.discriminatedUnion('slice', [
   z.object({ slice: z.literal('runs'), revision: revisionSchema, value: runsSchema }),
   z.object({ slice: z.literal('pickers'), revision: revisionSchema, value: pickersSchema }),
   z.object({ slice: z.literal('remembered'), revision: revisionSchema, value: rememberedSchema }),
+  z.object({ slice: z.literal('signIns'), revision: revisionSchema, value: signInsSchema }),
   z.object({ slice: z.literal('downloads'), revision: revisionSchema, value: downloadsSchema }),
   z.object({ slice: z.literal('transfers'), revision: revisionSchema, value: transfersSchema }),
   z.object({ slice: z.literal('history'), revision: revisionSchema, value: historySchema }),
@@ -151,6 +157,8 @@ export const calls = {
    * the front if it is open; refused while the plugin may not run, and for a page it does not declare.
    */
   'sign-in:open': { args: z.strictObject({ id: z.string(), page: z.string().optional() }), result: z.void() },
+  /** Resolves the plugin's request that the user sign in, which the user declined; a request no longer waiting is let be. */
+  'sign-in:skip': { args: z.strictObject({ token: z.string() }), result: z.void() },
   /** Closes the plugin's sign-in window, if it is open, and signs the plugin out of every site. */
   'sign-in:sign-out': { args: pluginIdSchema, result: z.void() },
 } satisfies Record<string, { args: z.ZodType; result: z.ZodType }>;

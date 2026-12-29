@@ -26,7 +26,17 @@ describe('mirrorDownloads', () => {
   it('sends the queue and the progress whole whenever they change, and counts the changes to the history', () => {
     const changes: StateChange[] = [];
     const mirror = createMirror(
-      { app, plugins: [], runs: [], pickers: [], remembered: [], downloads: [], transfers: [], history: 0 },
+      {
+        app,
+        plugins: [],
+        runs: [],
+        pickers: [],
+        remembered: [],
+        signIns: [],
+        downloads: [],
+        transfers: [],
+        history: 0,
+      },
       (change) => changes.push(change)
     );
     let queue: QueuedItem[] = [];

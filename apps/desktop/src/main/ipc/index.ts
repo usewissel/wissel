@@ -19,7 +19,7 @@ import { handlePluginCalls, mirrorPlugins } from './plugins';
 import { revealFile } from './reveal';
 import { handleRunCalls, mirrorRuns } from './runs';
 import { handleSettingsCalls } from './settings';
-import { handleSignInCalls } from './signin';
+import { handleSignInCalls, mirrorSignIns } from './signin';
 
 /** The modules of the main process whose state the interface mirrors and whose calls it makes. */
 interface IpcModules {
@@ -44,6 +44,7 @@ export function registerIpc({ plugins, matching, runtime, picker, downloads, set
       runs: runtime.runs(),
       pickers: picker.open(),
       remembered: picker.remembered(),
+      signIns: signIn.requests(),
       downloads: downloads.queue(),
       transfers: downloads.transfers(),
       history: 0,
@@ -54,6 +55,7 @@ export function registerIpc({ plugins, matching, runtime, picker, downloads, set
   mirrorPlugins(mirror, plugins);
   mirrorRuns(mirror, runtime);
   mirrorPickers(mirror, picker);
+  mirrorSignIns(mirror, signIn);
   mirrorDownloads(mirror, downloads);
   handleCall(ipcMain, 'state:snapshot', isHostFrame, () => mirror.snapshot());
   handlePluginCalls(ipcMain, isHostFrame, plugins, pluginDialogs);

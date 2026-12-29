@@ -28,7 +28,17 @@ describe('mirrorPickers', () => {
   it('sends the slices of the open pickers and of the remembered answers whole whenever they change', () => {
     const changes: StateChange[] = [];
     const mirror = createMirror(
-      { app, plugins: [], runs: [], pickers: [], remembered: [], downloads: [], transfers: [], history: 0 },
+      {
+        app,
+        plugins: [],
+        runs: [],
+        pickers: [],
+        remembered: [],
+        signIns: [],
+        downloads: [],
+        transfers: [],
+        history: 0,
+      },
       (change) => changes.push(change)
     );
     let open: OpenPicker[] = [];

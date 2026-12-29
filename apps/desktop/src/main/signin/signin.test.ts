@@ -11,6 +11,9 @@ const LOGIN = 'https://archive.org/account/login';
 
 const OTHER_LOGIN = 'https://login.archive.org/';
 
+/** Lets the promises the sign-in chained settle. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 /** A window the test opened, which it closes as the user would. */
 interface TestWindow {
   page: SignInPage;
@@ -30,6 +33,8 @@ function setUp() {
   const windows: TestWindow[] = [];
   const events: string[] = [];
   const state = { runnable: true, installed: true, failOpen: false };
+  let attentions = 0;
+  let changes = 0;
 
   const signIn = createSignIn({
     plugins: {
@@ -84,13 +89,52 @@ function setUp() {
 
       return Promise.resolve();
     },
+    attention() {
+      attentions += 1;
+    },
   });
 
-  return { signIn, windows, events, state, changePlugins: () => listeners.forEach((listener) => listener()) };
+  signIn.onChange(() => {
+    changes += 1;
+  });
+
+  return {
+    signIn,
+    windows,
+    events,
+    state,
+    attentions: () => attentions,
+    changes: () => changes,
+    changePlugins: () => listeners.forEach((listener) => listener()),
+  };
 }
 
-/** Lets the promises the sign-in chained settle. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** A run of the plugin `example.archive`, which the test cancels with `cancel`. */
+function run() {
+  const controller = new AbortController();
+
+  return {
+    run: { plugin: ARCHIVE, signal: controller.signal },
+    cancel: () => controller.abort(new DOMException('The run was cancelled', 'AbortError')),
+  };
+}
+
+/** Whether `promise` has settled, once the promises before it have had their turn. */
+async function settled(promise: Promise<unknown>): Promise<boolean> {
+  let done = false;
+
+  promise.then(
+    () => {
+      done = true;
+    },
+    () => {
+      done = true;
+    }
+  );
+  await settle();
+
+  return done;
+}
 
 describe('createSignIn', () => {
   it("opens a plugin's window at its first sign-in page, or at the one asked for, titled with its name", async () => {
@@ -201,6 +245,117 @@ describe('createSignIn', () => {
     await settle();
 
     expect(windows[0].closedByHost).toBe(true);
+  });
+});
+
+describe('the requests of a plugin to sign in', () => {
+  it('waits on the first sign-in page or the one asked for, telling of each and drawing attention', () => {
+    const { signIn, attentions, changes } = setUp();
+
+    void signIn.request(undefined, run().run);
+    void signIn.request('https://LOGIN.archive.org', run().run);
+
+    expect(signIn.requests()).toEqual([
+      { token: expect.any(String), plugin: ARCHIVE, page: LOGIN },
+      { token: expect.any(String), plugin: ARCHIVE, page: OTHER_LOGIN },
+    ]);
+    expect(attentions()).toBe(2);
+    expect(changes()).toBe(2);
+  });
+
+  it('refuses as forbidden a page the plugin does not declare, and every page while it declares none', async () => {
+    const { signIn, state } = setUp();
+
+    await expect(signIn.request('https://archive.org/account/signup', run().run)).rejects.toMatchObject({
+      name: 'HostError',
+      code: 'forbidden',
+      message:
+        'ctx.ui.signIn was refused: https://archive.org/account/signup is not a sign-in page the plugin declares',
+    });
+
+    state.runnable = false;
+
+    await expect(signIn.request(undefined, run().run)).rejects.toMatchObject({
+      code: 'forbidden',
+      message: 'ctx.ui.signIn was refused: the plugin declares no sign-in page',
+    });
+    expect(signIn.requests()).toEqual([]);
+  });
+
+  it('resolves once the window the request opens is closed', async () => {
+    const { signIn, windows } = setUp();
+    const request = signIn.request(undefined, run().run);
+    const [{ page }] = signIn.requests();
+
+    await signIn.open(ARCHIVE, page);
+
+    expect(await settled(request)).toBe(false);
+
+    windows[0].close();
+
+    expect(await settled(request)).toBe(true);
+    expect(signIn.requests()).toEqual([]);
+  });
+
+  it('resolves once a window the card opened is closed, whether it was opened before the request or after', async () => {
+    const { signIn, windows } = setUp();
+
+    await signIn.open(ARCHIVE);
+
+    const before = signIn.request(undefined, run().run);
+
+    windows[0].close();
+
+    expect(await settled(before)).toBe(true);
+
+    const after = signIn.request(undefined, run().run);
+
+    await signIn.open(ARCHIVE, OTHER_LOGIN);
+    windows[1].close();
+
+    expect(await settled(after)).toBe(true);
+  });
+
+  it('is not resolved by a window that failed to open', async () => {
+    const { signIn, state } = setUp();
+    const request = signIn.request(undefined, run().run);
+
+    state.failOpen = true;
+
+    await expect(signIn.open(ARCHIVE)).rejects.toThrow();
+    expect(await settled(request)).toBe(false);
+  });
+
+  it('resolves once the user declines it, and lets be a request no longer waiting', async () => {
+    const { signIn } = setUp();
+    const request = signIn.request(undefined, run().run);
+    const [{ token }] = signIn.requests();
+
+    signIn.skip(token);
+    signIn.skip(token);
+
+    await expect(request).resolves.toBeUndefined();
+    expect(signIn.requests()).toEqual([]);
+  });
+
+  it("is rejected with the reason once the run's signal is aborted, leaving the window open", async () => {
+    const { signIn, windows } = setUp();
+    const { run: cancelled, cancel } = run();
+    const request = signIn.request(undefined, cancelled);
+
+    await signIn.open(ARCHIVE);
+    cancel();
+
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signIn.requests()).toEqual([]);
+    expect(windows[0].closedByHost).toBe(false);
+
+    const { run: over, cancel: end } = run();
+
+    end();
+
+    await expect(signIn.request(undefined, over)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signIn.requests()).toEqual([]);
   });
 });
 

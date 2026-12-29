@@ -1,0 +1,13 @@
+.request {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-xs);
+  margin-top: var(--uu-space-2xs);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--uu-space-xs);
+}

@@ -35,6 +35,14 @@ export interface UiCapability {
    * question and the answer is among the options.
    */
   choose<O extends ChoiceOption>(request: ChooseRequest<O>): Promise<O | null>;
+
+  /**
+   * Asks the user to sign in on `page`, one of the sign-in pages the manifest declares, or on the first of them; the
+   * host shows the request, and the user opens the sign-in window or declines. Resolves once the plugin's sign-in window
+   * is closed or the user declines, and tells nothing of whether the user signed in: the plugin checks that with a
+   * request of its own. Rejects as `forbidden` for a page the manifest does not declare.
+   */
+  signIn(page?: string): Promise<void>;
 }
 
 /** The host's download queue and its history. */

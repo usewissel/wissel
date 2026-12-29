@@ -35,6 +35,25 @@ describe('parseContextCall', () => {
     });
   });
 
+  it('gives a request to sign in on a page or on the first, and refuses a page that is no https address', () => {
+    expect(parseContextCall('ui.signIn', undefined)).toEqual({
+      ok: true,
+      call: { name: 'ui.signIn', args: undefined },
+    });
+    expect(parseContextCall('ui.signIn', 'https://archive.org/account/login')).toEqual({
+      ok: true,
+      call: { name: 'ui.signIn', args: 'https://archive.org/account/login' },
+    });
+    expect(parseContextCall('ui.signIn', 'http://archive.org/account/login')).toMatchObject({
+      ok: false,
+      error: { code: 'invalid', message: expect.stringMatching(/^ctx\.ui\.signIn was refused/) },
+    });
+    expect(parseContextCall('ui.signIn', { page: 'https://archive.org/account/login' })).toMatchObject({
+      ok: false,
+      error: { code: 'invalid' },
+    });
+  });
+
   it('refuses progress that does not parse', () => {
     expect(parseContextCall('progress', { fraction: 2 })).toMatchObject({
       ok: false,

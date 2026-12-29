@@ -12,6 +12,7 @@ const snapshot = {
   runs: { revision: 0, value: [] },
   pickers: { revision: 0, value: [] },
   remembered: { revision: 0, value: [] },
+  signIns: { revision: 0, value: [] },
   downloads: { revision: 0, value: [] },
   transfers: { revision: 0, value: [] },
   history: { revision: 0, value: 0 },

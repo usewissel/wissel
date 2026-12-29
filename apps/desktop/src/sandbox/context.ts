@@ -56,6 +56,9 @@ export function createContext(
 
         return option;
       },
+      async signIn(page) {
+        await call('ui.signIn', page);
+      },
     },
 
     downloads: {

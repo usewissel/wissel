@@ -30,9 +30,10 @@ export {
   storageKeySchema,
   storageValueSchema,
 } from './context/storage.js';
-export { choiceOptionSchema, chooseRequestSchema, chooseResultSchema } from './context/ui.js';
+export { choiceOptionSchema, chooseRequestSchema, chooseResultSchema, signInPageSchema } from './context/ui.js';
 export { isPublicAddress } from '../rules/addresses.js';
 export { relativePathProblem } from '../rules/paths.js';
+export { signInPage } from '../rules/sign-in.js';
 export { isLocalSite, sitesAllow, sitesAllowAddress, sitesCover } from '../rules/sites.js';
 export { textKeys, translationProblems } from '../rules/texts.js';
 export type { TranslationProblem } from '../rules/texts.js';
