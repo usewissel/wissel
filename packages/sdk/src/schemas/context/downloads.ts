@@ -78,6 +78,7 @@ const downloadTagsSchema = z
       })
       .optional(),
     genre: tagTextSchema.optional(),
+    comment: tagTextSchema.optional(),
   })
   .refine((tags) => Object.values(tags).some((tag) => tag !== undefined), 'Tags hold at least one tag');
 

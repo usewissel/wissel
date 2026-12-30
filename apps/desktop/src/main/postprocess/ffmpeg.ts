@@ -167,7 +167,7 @@ export function assemblyArguments({ inputs, output, container, tags, cover }: As
     ...(cover ? coverInput(cover, inputs.length) : []),
     ...inputs.flatMap((_, index) => ['-map', `${index}:V?`, '-map', `${index}:a?`]),
     ...(cover ? coverPicture(container) : []),
-    ...(tags ? tagArguments(tags) : []),
+    ...(tags ? tagArguments(tags, container) : []),
     '-c',
     'copy',
     ...(tags || cover ? ['-fflags', '+bitexact'] : []),
@@ -211,9 +211,10 @@ function coverPicture(container: ContainerExtension): string[] {
 
 /**
  * The arguments that put `tags` in place of the file's tags of the first input, and leave out its chapters, while the
- * metadata of the streams stay as they come.
+ * metadata of the streams stay as they come. The comment of an MP3 is a COMM frame of the language `eng`, which ffmpeg
+ * takes from the suffix of its key.
  */
-function tagArguments(tags: DownloadTags): string[] {
+function tagArguments(tags: DownloadTags, container: ContainerExtension): string[] {
   const values: [key: string, value: string | undefined][] = [
     ['title', tags.title],
     ['artist', tags.artist],
@@ -223,6 +224,7 @@ function tagArguments(tags: DownloadTags): string[] {
     ['disc', tags.disc && position(tags.disc)],
     ['date', tags.date],
     ['genre', tags.genre],
+    [container === '.mp3' ? 'comment-eng' : 'comment', tags.comment],
   ];
 
   return [

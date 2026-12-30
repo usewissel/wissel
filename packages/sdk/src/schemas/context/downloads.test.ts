@@ -104,6 +104,7 @@ describe('downloadRequestSchema', () => {
         disc: { number: 1 },
         date: '1845-01-29',
         genre: 'Speech',
+        comment: 'Прочитано для LibriVox',
       },
       cover: 'https://a.org/cover.jpg',
     };
@@ -150,22 +151,25 @@ describe('downloadRequestSchema', () => {
     });
 
     it('refuses a tag the host does not write', () => {
-      const tags = { title: 'A title', comment: 'A comment' };
+      const tags = { title: 'A title', composer: 'A composer' };
 
       expect(downloadRequestSchema.safeParse({ ...tagged, tags }).error?.issues).toMatchObject([
-        { path: ['tags'], code: 'unrecognized_keys', keys: ['comment'] },
+        { path: ['tags'], code: 'unrecognized_keys', keys: ['composer'] },
       ]);
     });
 
-    it.each(['title', 'artist', 'album', 'albumArtist', 'genre'])('takes a %s of 1 to 300 characters', (field) => {
-      const tags = (text: string) => ({ ...tagged, tags: { [field]: text } });
+    it.each(['title', 'artist', 'album', 'albumArtist', 'genre', 'comment'])(
+      'takes a %s of 1 to 300 characters',
+      (field) => {
+        const tags = (text: string) => ({ ...tagged, tags: { [field]: text } });
 
-      expect(downloadRequestSchema.safeParse(tags('x'.repeat(300))).success).toBe(true);
+        expect(downloadRequestSchema.safeParse(tags('x'.repeat(300))).success).toBe(true);
 
-      for (const text of ['', 'x'.repeat(301)]) {
-        expect(downloadRequestSchema.safeParse(tags(text)).error?.issues).toMatchObject([{ path: ['tags', field] }]);
+        for (const text of ['', 'x'.repeat(301)]) {
+          expect(downloadRequestSchema.safeParse(tags(text)).error?.issues).toMatchObject([{ path: ['tags', field] }]);
+        }
       }
-    });
+    );
 
     it.each(['A\0title', 'A\ntitle', 'A\ttitle', 'A\u007ftitle', 'A \ud800 title', 'A \udfff title'])(
       'refuses the tag %j, which holds a control character or a lone surrogate',
@@ -175,6 +179,14 @@ describe('downloadRequestSchema', () => {
         ]);
       }
     );
+
+    it('refuses a comment of several lines, as any tag', () => {
+      const tags = { comment: 'Read for LibriVox\nin 2017' };
+
+      expect(downloadRequestSchema.safeParse({ ...tagged, tags }).error?.issues).toMatchObject([
+        { path: ['tags', 'comment'], message: 'A tag holds no control character or lone surrogate' },
+      ]);
+    });
 
     it.each([
       [{ number: 1 }, true],
