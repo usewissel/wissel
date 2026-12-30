@@ -62,6 +62,7 @@ if (!app.requestSingleInstanceLock()) {
         thumbnails: join(app.getPath('userData'), 'thumbnails'),
         stream: (plugin, stream, signal, receive) => sessions.stream(plugin, stream, signal, receive),
         image: (plugin, url, signal) => sessions.image(plugin, url, signal),
+        cover: (plugin, url, signal) => sessions.cover(plugin, url, signal),
         postprocess: createPostprocess({
           // Where electron-builder puts it in the packaged app, and npm run build:ffmpeg in development.
           ffmpeg: app.isPackaged

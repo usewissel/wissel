@@ -3,11 +3,17 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { createHostError, isHostError } from '@wissel/sdk';
 import type { ContainerExtension, DownloadRequest, DownloadTags, Stream } from '@wissel/sdk';
-import { containerExtension, MAX_QUEUED_DOWNLOADS, sitesAllow } from '@wissel/sdk/schemas';
+import {
+  containerExtension,
+  MAX_COVER_BYTES,
+  MAX_COVER_SIDE,
+  MAX_QUEUED_DOWNLOADS,
+  sitesAllow,
+} from '@wissel/sdk/schemas';
 
 import type { Plugins } from '../plugins';
 import { FfmpegError } from '../postprocess';
-import type { Postprocess } from '../postprocess';
+import type { AssemblyCover, Postprocess } from '../postprocess';
 
 import { createDownloadFolders } from './files';
 import type { PartialFile } from './files';
@@ -25,7 +31,7 @@ import {
   stopUnfinished,
   storedItem,
 } from './history';
-import type { Ending, Failure, StoredItem, ThumbnailType } from './history';
+import type { CoverProblem, Ending, Failure, StoredItem, ThumbnailType } from './history';
 import { fetchPlaylist, fetchSegments, playlistAddresses } from './hls';
 import type { HlsFetch } from './hls';
 import { PlaylistError } from './playlist';
@@ -56,6 +62,17 @@ export interface DownloadImage {
   bytes: Uint8Array;
   type: ThumbnailType;
 }
+
+/**
+ * The cover of an item as it came from its plugin's site: a JPEG or PNG image to write into its file, with its size in
+ * pixels; or why it is none, the status the site answered with, bytes of another type or of no image, or a body or a
+ * side larger than the host takes.
+ */
+export type FetchedCover =
+  | { kind: 'image'; bytes: Uint8Array; type: 'image/jpeg' | 'image/png'; width: number; height: number }
+  | { kind: 'status'; status: number }
+  | { kind: 'type' }
+  | { kind: 'too-large' };
 
 /** An item of the queue, not over yet, as the interface shows it. */
 export interface QueuedItem {
@@ -126,8 +143,8 @@ export type DownloadsPart = 'queue' | 'transfers' | 'history' | 'retryable';
 export interface Downloads {
   /**
    * Queues `request`, a download request of the plugin `plugin` that parsed (`ctx.downloads.enqueue`), without waiting
-   * for the download. Throws a `HostError`: `internal` for a cover, not available yet; `forbidden` for a stream outside
-   * the plugin's sites; `too-large` while the queue holds the most items of the plugin it holds.
+   * for the download. Throws a `HostError`: `forbidden` for a stream or a cover outside the plugin's sites; `too-large`
+   * while the queue holds the most items of the plugin it holds.
    */
   enqueue(plugin: string, request: DownloadRequest): void;
   /** Those of `keys` that name an item of the plugin `plugin` that finished, in their order. */
@@ -202,6 +219,12 @@ export interface DownloadsOptions {
   ): Promise<number>;
   /** Fetches the image at `url` in the session of the plugin `plugin`, if it is one the host shows. */
   image(plugin: string, url: string, signal: AbortSignal): Promise<DownloadImage | undefined>;
+  /**
+   * Fetches the image at `url` in the session of the plugin `plugin` as the cover of an item, and resolves with it, or
+   * with why it is none; rejects with a `HostError` as a request refused or failed on the way, and once `signal` is
+   * aborted.
+   */
+  cover(plugin: string, url: string, signal: AbortSignal): Promise<FetchedCover>;
   /** Puts the streams of an item together with ffmpeg. */
   postprocess: Pick<Postprocess, 'ready' | 'assemble'>;
 }
@@ -215,9 +238,21 @@ interface Entry {
   path: string;
   folder: string;
   tags?: DownloadTags;
+  /** The address of the cover its file is to carry. */
+  cover?: string;
   thumbnail: boolean;
   /** The download of the item, while it runs. */
   transfer?: Running;
+}
+
+/** The cover at an address of a plugin, for the items of the queue that name it. */
+interface SharedCover {
+  /** How many items of the queue name it. */
+  items: number;
+  /** Its file and size once kept, or the `CoverError` it could not be had with; asked for by the first item to start. */
+  file?: Promise<AssemblyCover>;
+  /** Stops the fetch of the cover, once no item of the queue names it. */
+  fetching: AbortController;
 }
 
 /** The thumbnail at `url` of the item `id` of the plugin `plugin`, waiting for its turn to be fetched. */
@@ -248,20 +283,34 @@ interface Running {
   assembly?: { fraction: number | null };
 }
 
+/** Why the cover of an item could not be had, which every item of the queue that names it ends with. */
+class CoverError extends Error {
+  constructor(
+    readonly reason: CoverProblem,
+    message: string,
+    readonly status?: number
+  ) {
+    super(message);
+  }
+}
+
 /**
  * Keeps the host's download queue in `database`, one for every plugin, and downloads its items, three at a time in the
  * order they were queued, each as a stream of its plugin's session written to a partial file and saved in the plugin's
  * download folder (`createDownloadFolders`). The streams of an item of several are downloaded one after another, each
  * to a file of its own in the item's partial folder, and put together with ffmpeg in the container its path names, as
- * is the one stream of an item with tags, which ffmpeg writes into the result; ffmpeg is looked for before the first of
- * them. The segments of an HLS stream are joined into its file (`fetchSegments`), and the playlists of an item are all
- * read, and every address they name checked against its plugin's sites, before its first segment. The progress of an
- * item lives in memory alone; the database learns when an item is queued and how it ended. An item stops once its
- * plugin may no longer run, or once its plugin's sites no longer take an address it is still to download from; reading
- * the plugin again or updating it does not stop it otherwise. Items an earlier run of the app left not over are stopped
- * as quit, and their partial files deleted, when it starts. The thumbnails of the items are fetched two at a time, in
- * the order the items were queued, and each address of a plugin once for the app's run unless it could not be had: the
- * items after the first that name it get the first one's file as a hard link.
+ * is the one stream of an item with tags or a cover, which ffmpeg writes into the result; ffmpeg is looked for, and the
+ * cover fetched, before the first of them. A cover is fetched in its plugin's session once for each address of a plugin
+ * while items of the queue name it, and kept in a file of the partial folder for them all, or ends them all with why it
+ * could not be had; it is let go of, and its file deleted, once no item names it. The segments of an HLS stream are
+ * joined into its file (`fetchSegments`), and the playlists of an item are all read, and every address they name
+ * checked against its plugin's sites, before its first segment. The progress of an item lives in memory alone; the
+ * database learns when an item is queued and how it ended. An item stops once its plugin may no longer run, or once its
+ * plugin's sites no longer take an address it is still to download from; reading the plugin again or updating it does
+ * not stop it otherwise. Items an earlier run of the app left not over are stopped as quit, and their partial files
+ * deleted, when it starts. The thumbnails of the items are fetched two at a time, in the order the items were queued,
+ * and each address of a plugin once for the app's run unless it could not be had: the items after the first that name
+ * it get the first one's file as a hard link.
  */
 export function createDownloads({
   database,
@@ -271,6 +320,7 @@ export function createDownloads({
   thumbnails,
   stream,
   image,
+  cover,
   postprocess,
 }: DownloadsOptions): Downloads {
   const folders = createDownloadFolders({ root, mark });
@@ -292,6 +342,8 @@ export function createDownloads({
   const keptThumbnails = new Map<string, Promise<KeptThumbnail | undefined>>();
   const thumbnailFetches = new AbortController();
   let fetchingThumbnails = 0;
+  /** The covers the items of the queue name, by plugin and address. */
+  const covers = new Map<string, SharedCover>();
   let progressTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
 
@@ -343,6 +395,14 @@ export function createDownloads({
     entries.push(entry);
     entriesById.set(entry.id, entry);
     queuedByPlugin.set(entry.plugin, (queuedByPlugin.get(entry.plugin) ?? 0) + 1);
+
+    if (entry.cover !== undefined) {
+      const key = coverKey(entry.plugin, entry.cover);
+      const shared = covers.get(key) ?? { items: 0, fetching: new AbortController() };
+
+      shared.items += 1;
+      covers.set(key, shared);
+    }
   }
 
   /** Lets go of `entry`, which has already been taken out of `entries`. */
@@ -357,6 +417,28 @@ export function createDownloads({
     } else {
       queuedByPlugin.delete(entry.plugin);
     }
+
+    if (entry.cover !== undefined) {
+      letGoOfCover(coverKey(entry.plugin, entry.cover));
+    }
+  }
+
+  /**
+   * Counts one item less that names the cover under `key`, and, once none does, lets it go: stops its fetch and
+   * deletes its file.
+   */
+  function letGoOfCover(key: string): void {
+    const shared = covers.get(key) as SharedCover;
+
+    shared.items -= 1;
+
+    if (shared.items > 0) {
+      return;
+    }
+
+    covers.delete(key);
+    shared.fetching.abort();
+    void shared.file?.then((kept) => folders.discardCover(kept.path)).catch(() => undefined);
   }
 
   function notify(part: DownloadsPart): void {
@@ -528,17 +610,19 @@ export function createDownloads({
 
   /**
    * Downloads the streams of `entry`, one after another, each into a file of its own in the item's partial folder, puts
-   * them together with ffmpeg and saves the result, and resolves with how the item ended. ffmpeg is looked for, and the
-   * playlists of its HLS streams read, before the first stream is requested. A partial folder whose result is not saved
-   * is discarded.
+   * them together with ffmpeg and saves the result, and resolves with how the item ended. ffmpeg is looked for, the
+   * cover fetched, and the playlists of its HLS streams read, before the first stream is requested. A partial folder
+   * whose result is not saved is discarded.
    */
   async function downloadTogether(entry: Entry, transfer: Running): Promise<Ending> {
     const { signal } = transfer.controller;
     const count = entry.streams.length;
+    let assemblyCover: AssemblyCover | undefined;
     let playlists: (MediaPlaylist | undefined)[];
 
     try {
       await postprocess.ready();
+      assemblyCover = entry.cover === undefined ? undefined : await coverOf(entry.plugin, entry.cover, signal);
       playlists = await readPlaylists(entry, transfer);
     } catch (error) {
       return endingOf(error, signal);
@@ -588,6 +672,7 @@ export function createDownloads({
           container: containerExtension(entry.path) as ContainerExtension,
           ...(durations.length > 0 && { duration: Math.max(...durations) }),
           ...(entry.tags && { tags: entry.tags }),
+          ...(assemblyCover && { cover: assemblyCover }),
         },
         signal,
         (fraction) => {
@@ -608,6 +693,65 @@ export function createDownloads({
 
       return endingOf(error, signal);
     }
+  }
+
+  /**
+   * The cover at `url` of the plugin `plugin`, in a file of the partial folder, with its size: fetched by the first item
+   * of the queue that names it to ask, and kept while items name it. Rejects with the `CoverError` it could not be had
+   * with, and with the reason of `signal` once `signal` is aborted.
+   */
+  function coverOf(plugin: string, url: string, signal: AbortSignal): Promise<AssemblyCover> {
+    const shared = covers.get(coverKey(plugin, url)) as SharedCover;
+
+    if (!shared.file) {
+      shared.file = keepCover(plugin, url, shared.fetching.signal);
+      // Every item that asks for the cover is told why it could not be had; none may have asked yet.
+      void shared.file.catch(() => undefined);
+    }
+
+    return untilAborted(shared.file, signal);
+  }
+
+  /**
+   * Fetches the cover at `url` of the plugin `plugin` and keeps it in a file of the partial folder, and resolves with
+   * the file and the size of the image. Rejects with a `CoverError` when there is none to keep, or the request for it
+   * is refused or fails on the way.
+   */
+  async function keepCover(plugin: string, url: string, signal: AbortSignal): Promise<AssemblyCover> {
+    let fetched: FetchedCover;
+
+    try {
+      fetched = await cover(plugin, url, signal);
+    } catch (error) {
+      if (isHostError(error) && error.code === 'forbidden') {
+        throw new CoverError('forbidden', error.message);
+      }
+
+      if (isHostError(error) && error.code === 'network') {
+        throw new CoverError('network', error.message);
+      }
+
+      throw error;
+    }
+
+    if (fetched.kind === 'status') {
+      throw new CoverError('status', `The cover ${url} answered with the status ${fetched.status}`, fetched.status);
+    }
+
+    if (fetched.kind === 'type') {
+      throw new CoverError('type', `The cover ${url} is not a JPEG or PNG image`);
+    }
+
+    if (fetched.kind === 'too-large') {
+      throw new CoverError(
+        'too-large',
+        `The cover ${url} is larger than ${MAX_COVER_BYTES / 2 ** 20} MiB, or than ${MAX_COVER_SIDE} pixels a side`
+      );
+    }
+
+    const path = await folders.keepCover(fetched.bytes, fetched.type === 'image/png' ? '.png' : '.jpg');
+
+    return { path, width: fetched.width, height: fetched.height };
   }
 
   /**
@@ -788,21 +932,16 @@ export function createDownloads({
 
   return {
     enqueue(plugin, request) {
-      if (request.cover !== undefined) {
-        throw createHostError({
-          code: 'internal',
-          message:
-            'ctx.downloads.enqueue was refused: writing a cover into a download is not available in this version of Wissel yet',
-        });
-      }
-
       const sites = plugins.runnable(plugin)?.sites ?? [];
-      const outside = request.streams.find((requested) => !sitesAllow(sites, new URL(requested.url).hostname));
+      const outside = [
+        ...request.streams.map((requested) => requested.url),
+        ...(request.cover ? [request.cover] : []),
+      ].find((url) => !sitesAllow(sites, new URL(url).hostname));
 
-      if (outside) {
+      if (outside !== undefined) {
         throw createHostError({
           code: 'forbidden',
-          message: `ctx.downloads.enqueue was refused: ${outside.url} is not on a site the plugin declares`,
+          message: `ctx.downloads.enqueue was refused: ${outside} is not on a site the plugin declares`,
         });
       }
 
@@ -822,6 +961,7 @@ export function createDownloads({
         path: request.path,
         folder,
         tags: request.tags,
+        cover: request.cover,
         queuedAt: Date.now(),
       });
 
@@ -833,6 +973,7 @@ export function createDownloads({
         path: request.path,
         folder,
         ...(request.tags !== undefined && { tags: request.tags }),
+        ...(request.cover !== undefined && { cover: request.cover }),
         thumbnail: false,
       });
       notify('queue');
@@ -1007,6 +1148,11 @@ export function createDownloads({
       closed = true;
       clearTimeout(progressTimer);
       thumbnailFetches.abort();
+
+      for (const shared of covers.values()) {
+        shared.fetching.abort();
+      }
+
       stopUnfinished(database, Date.now());
 
       for (const entry of entries) {
@@ -1027,10 +1173,37 @@ function endingOf(error: unknown, signal: AbortSignal): Ending {
 
 /**
  * Whether the streams of `entry` are put together in one file with ffmpeg, rather than saved as the one stream comes:
- * several streams, an HLS stream, or one with tags to write.
+ * several streams, an HLS stream, or one with tags or a cover to write.
  */
-function putTogether({ streams, tags }: Entry): boolean {
-  return streams.length > 1 || streams.some((requested) => requested.kind === 'hls') || tags !== undefined;
+function putTogether({ streams, tags, cover }: Entry): boolean {
+  return (
+    streams.length > 1 ||
+    streams.some((requested) => requested.kind === 'hls') ||
+    tags !== undefined ||
+    cover !== undefined
+  );
+}
+
+/** The key the cover at `url` of the plugin `plugin` is shared under: each plugin fetches it in its own session. */
+function coverKey(plugin: string, url: string): string {
+  return `${plugin} ${url}`;
+}
+
+/** `promise`, or a rejection with the reason of `signal` once `signal` is aborted before it settles. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+
+    function onAbort(): void {
+      reject(signal.reason);
+    }
+
+    signal.addEventListener('abort', onAbort, { once: true });
+    void promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
 }
 
 /**
@@ -1067,6 +1240,15 @@ function failureOf(error: unknown): Failure {
     return { kind: 'playlist', reason: error.reason, message: error.message };
   }
 
+  if (error instanceof CoverError) {
+    return {
+      kind: 'cover',
+      reason: error.reason,
+      ...(error.status !== undefined && { status: error.status }),
+      message: error.message,
+    };
+  }
+
   if (error instanceof StatusError) {
     return { kind: 'status', status: error.status, message: error.message };
   }
@@ -1094,6 +1276,7 @@ function entryOf(item: StoredItem): Entry {
     path: item.path,
     folder: item.folder,
     ...(item.tags !== undefined && { tags: item.tags }),
+    ...(item.cover !== undefined && { cover: item.cover }),
     thumbnail: item.thumbnail !== undefined,
   };
 }

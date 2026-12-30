@@ -7,17 +7,26 @@ import type { PlaylistProblem } from './playlist';
 export type ThumbnailType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 
 /**
+ * Why the cover of a download item could not be had: its request was refused as outside the plugin's sites
+ * (`forbidden`) or failed on the way (`network`); the site answered with a status other than a success (`status`); its
+ * body or a side is larger than the host takes (`too-large`); or it is no JPEG or PNG image (`type`).
+ */
+export type CoverProblem = 'forbidden' | 'network' | 'status' | 'too-large' | 'type';
+
+/**
  * Why a download item failed, and what happened, as the host tells it: its request was refused as outside the plugin's
  * sites (`forbidden`) or failed on the way (`network`); the site answered with a status the download does not take
  * (`status`); the file could not be written or saved (`file`), with the system's code for why, if it gave one; the
- * playlist of an HLS stream is not one the host downloads (`playlist`), and why; or its streams could not be put
- * together (`ffmpeg`), as ffmpeg was not there to run or failed.
+ * playlist of an HLS stream is not one the host downloads (`playlist`), and why; its cover could not be had (`cover`),
+ * and why, with the status the site answered with, if that is why; or its streams could not be put together
+ * (`ffmpeg`), as ffmpeg was not there to run or failed.
  */
 export type Failure =
   | { kind: 'forbidden' | 'network'; message: string }
   | { kind: 'status'; status: number; message: string }
   | { kind: 'file'; message: string; code?: string }
   | { kind: 'playlist'; reason: PlaylistProblem; message: string }
+  | { kind: 'cover'; reason: CoverProblem; status?: number; message: string }
   | { kind: 'ffmpeg'; reason: 'missing' | 'failed'; message: string };
 
 /** Why a download item stopped: its plugin could no longer run, or the app quit while it was not over. */
