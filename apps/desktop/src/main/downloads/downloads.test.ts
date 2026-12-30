@@ -1439,6 +1439,74 @@ describe('createDownloads', () => {
       expect(imageRequests[3].url).toBe('https://archive.org/d.png');
     });
 
+    it('fetches the thumbnail at an address of a plugin once, and gives its file to every item that names it', async () => {
+      const held = holdImages();
+      const downloads = create();
+      const cover = 'https://archive.org/cover.jpg';
+
+      for (const name of ['a', 'b', 'c']) {
+        downloads.enqueue(PLUGIN, file(name, { thumbnail: cover }));
+      }
+
+      downloads.enqueue(PLUGIN, file('d', { thumbnail: 'https://archive.org/d.png' }));
+
+      expect(imageRequests.map(({ url }) => url)).toEqual([cover, 'https://archive.org/d.png']);
+
+      held.get(cover)?.({ bytes: encoder.encode('a JPEG'), type: 'image/jpeg' });
+      downloads.enqueue(PLUGIN, file('e', { thumbnail: cover }));
+
+      await vi.waitFor(() =>
+        expect(downloads.queue(0, 10).map(({ thumbnail }) => thumbnail)).toEqual([true, true, true, false, true])
+      );
+
+      expect(imageRequests).toHaveLength(2);
+
+      for (const id of [1, 2, 3, 5]) {
+        expect(await downloads.thumbnail(id)).toEqual({ bytes: Buffer.from('a JPEG'), type: 'image/jpeg' });
+      }
+
+      const first = await stat(join(base, 'thumbnails', '1'));
+
+      expect(first.nlink).toBe(4);
+      expect((await stat(join(base, 'thumbnails', '5'))).ino).toBe(first.ino);
+    });
+
+    it("fetches the thumbnail at an address once for each plugin, in the plugin's session", async () => {
+      const downloads = create();
+      const cover = 'https://archive.org/cover.jpg';
+
+      images.set(cover, { bytes: encoder.encode('a JPEG'), type: 'image/jpeg' });
+      downloads.enqueue(PLUGIN, file('a', { thumbnail: cover }));
+      downloads.enqueue(OTHER, { streams: [{ url: 'https://gallery.example/b' }], path: 'b', thumbnail: cover });
+
+      await vi.waitFor(() => expect(downloads.queue(0, 10).map(({ thumbnail }) => thumbnail)).toEqual([true, true]));
+
+      expect(imageRequests).toEqual([
+        { plugin: PLUGIN, url: cover },
+        { plugin: OTHER, url: cover },
+      ]);
+    });
+
+    it('leaves without a thumbnail the items that waited for one that could not be had, and fetches it again for an item queued later', async () => {
+      const downloads = create();
+      const cover = 'https://archive.org/cover.jpg';
+
+      downloads.enqueue(PLUGIN, file('a', { thumbnail: cover }));
+      downloads.enqueue(PLUGIN, file('b', { thumbnail: cover }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(imageRequests).toHaveLength(1);
+
+      images.set(cover, { bytes: encoder.encode('a JPEG'), type: 'image/jpeg' });
+      downloads.enqueue(PLUGIN, file('c', { thumbnail: cover }));
+
+      await vi.waitFor(() =>
+        expect(downloads.queue(0, 10).map(({ thumbnail }) => thumbnail)).toEqual([false, false, true])
+      );
+
+      expect(imageRequests).toHaveLength(2);
+    });
+
     it('fetches no thumbnail of a plugin that may no longer run when its turn comes', async () => {
       const held = holdImages();
       const downloads = create();

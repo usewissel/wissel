@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { createHostError, isHostError } from '@wissel/sdk';
@@ -226,6 +226,12 @@ interface WantedThumbnail {
   url: string;
 }
 
+/** A thumbnail kept for the item `id`, in its file, of the type `type`. */
+interface KeptThumbnail {
+  id: number;
+  type: ThumbnailType;
+}
+
 /** The download of an item while it runs, stopped by aborting its controller with how the item ends. */
 interface Running {
   controller: AbortController;
@@ -252,7 +258,9 @@ interface Running {
  * when an item is queued and how it ended. An item stops once its plugin may no longer run, or once its plugin's sites
  * no longer take an address it is still to download from; reading the plugin again or updating it does not stop it
  * otherwise. Items an earlier run of the app left not over are stopped as quit, and their partial files deleted, when
- * it starts. The thumbnails of the items are fetched two at a time, in the order the items were queued.
+ * it starts. The thumbnails of the items are fetched two at a time, in the order the items were queued, and each
+ * address of a plugin once for the app's run unless it could not be had: the items after the first that name it get
+ * the first one's file as a hard link.
  */
 export function createDownloads({
   database,
@@ -276,6 +284,11 @@ export function createDownloads({
   /** How the items that ended since the queue was last empty ended. */
   let since: EmptiedQueue = { finished: 0, failed: 0 };
   const wantedThumbnails: WantedThumbnail[] = [];
+  /**
+   * The thumbnails fetched and kept, or being fetched, by plugin and address. One that could not be had or kept is let
+   * go, so that an item queued later fetches it again.
+   */
+  const keptThumbnails = new Map<string, Promise<KeptThumbnail | undefined>>();
   const thumbnailFetches = new AbortController();
   let fetchingThumbnails = 0;
   let progressTimer: ReturnType<typeof setTimeout> | undefined;
@@ -685,7 +698,9 @@ export function createDownloads({
 
   /**
    * Fetches the thumbnails waiting, in the order their items were queued, while fewer than two are being fetched. One
-   * whose plugin may no longer run when its turn comes is not fetched.
+   * whose plugin may no longer run when its turn comes is not fetched. Nor is one at an address an earlier item of its
+   * plugin fetched its thumbnail from, or is fetching it from: the item gets that thumbnail once it is kept, and takes no
+   * turn of the two.
    */
   function pumpThumbnails(): void {
     while (!closed && fetchingThumbnails < FETCHING_THUMBNAILS) {
@@ -695,15 +710,30 @@ export function createDownloads({
         return;
       }
 
-      if (plugins.runnable(wanted.plugin)) {
-        fetchingThumbnails += 1;
-        void keepThumbnail(wanted)
-          .catch(() => undefined)
-          .finally(() => {
-            fetchingThumbnails -= 1;
-            pumpThumbnails();
-          });
+      if (!plugins.runnable(wanted.plugin)) {
+        continue;
       }
+
+      const key = `${wanted.plugin} ${wanted.url}`;
+      const fetching = keptThumbnails.get(key);
+
+      if (fetching) {
+        void shareThumbnail(wanted.id, fetching).catch(() => undefined);
+        continue;
+      }
+
+      const kept = keepThumbnail(wanted).catch(() => undefined);
+
+      keptThumbnails.set(key, kept);
+      fetchingThumbnails += 1;
+      void kept.then((thumbnail) => {
+        if (!thumbnail) {
+          keptThumbnails.delete(key);
+        }
+
+        fetchingThumbnails -= 1;
+        pumpThumbnails();
+      });
     }
   }
 
@@ -711,16 +741,38 @@ export function createDownloads({
    * Fetches the thumbnail at `url` of the item `id` in the session of its plugin `plugin`, and keeps it. An item whose
    * thumbnail cannot be had or kept stays without one, and so does one whose thumbnail comes once the queue is closed.
    */
-  async function keepThumbnail({ id, plugin, url }: WantedThumbnail): Promise<void> {
+  async function keepThumbnail({ id, plugin, url }: WantedThumbnail): Promise<KeptThumbnail | undefined> {
     const fetched = await image(plugin, url, thumbnailFetches.signal);
 
     if (!fetched || closed) {
-      return;
+      return undefined;
     }
 
     await mkdir(thumbnails, { recursive: true });
     await writeFile(join(thumbnails, String(id)), fetched.bytes);
-    setThumbnail(database, id, fetched.type);
+    thumbnailKept(id, fetched.type);
+
+    return { id, type: fetched.type };
+  }
+
+  /**
+   * Gives the item `id` the thumbnail `kept` holds once it is kept, as a hard link to its file. The item stays without
+   * one if that thumbnail could not be had or kept, or comes once the queue is closed.
+   */
+  async function shareThumbnail(id: number, kept: Promise<KeptThumbnail | undefined>): Promise<void> {
+    const thumbnail = await kept;
+
+    if (!thumbnail || closed) {
+      return;
+    }
+
+    await link(join(thumbnails, String(thumbnail.id)), join(thumbnails, String(id)));
+    thumbnailKept(id, thumbnail.type);
+  }
+
+  /** Records that the item `id` has a thumbnail of the type `type`, as a change of the queue or of the history. */
+  function thumbnailKept(id: number, type: ThumbnailType): void {
+    setThumbnail(database, id, type);
 
     const entry = entriesById.get(id);
 
