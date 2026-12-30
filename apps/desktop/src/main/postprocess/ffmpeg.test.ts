@@ -40,6 +40,11 @@ function assembly(fields: Partial<Assembly> = {}): Assembly {
   };
 }
 
+/** The values `args` give the option `option`, in their order. */
+function optionValues(args: string[], option: string): string[] {
+  return args.filter((_, index) => args[index - 1] === option);
+}
+
 /** What `promise` rejects with. */
 function rejection(promise: Promise<unknown>): Promise<unknown> {
   return promise.then(
@@ -88,14 +93,177 @@ describe('assemblyArguments', () => {
   });
 
   it('takes no picture an input carries, such as a cover, which ffmpeg cannot write without knowing its size', () => {
-    const maps = (args: string[]) => args.filter((_, index) => args[index - 1] === '-map');
+    const args = assemblyArguments({ inputs: ['/p/0', '/p/1'], output: '/p/result', container: '.mp4' });
 
-    expect(maps(assemblyArguments({ inputs: ['/p/0', '/p/1'], output: '/p/result', container: '.mp4' }))).toEqual([
+    expect(optionValues(args, '-map')).toEqual(['0:V?', '0:a?', '1:V?', '1:a?']);
+  });
+
+  it('reads a cover after the inputs as an image file of its size, and writes it first, with the tags, into an MP3', () => {
+    expect(
+      assemblyArguments({
+        inputs: ['/p/0'],
+        output: '/p/result',
+        container: '.mp3',
+        tags: {
+          title: 'Ворон',
+          artist: 'Edgar Allan Poe',
+          album: 'The Raven',
+          albumArtist: 'Edgar Allan Poe',
+          track: { number: 3, total: 12 },
+          disc: { number: 1 },
+          date: '1845-01-29',
+          genre: 'Speech',
+        },
+        cover: { path: '/p/cover.jpg', width: 3000, height: 3000 },
+      })
+    ).toEqual([
+      '-nostdin',
+      '-hide_banner',
+      '-nostats',
+      '-loglevel',
+      'error',
+      '-progress',
+      'pipe:1',
+      '-protocol_whitelist',
+      'file',
+      '-i',
+      'file:/p/0',
+      '-f',
+      'image2',
+      '-pattern_type',
+      'none',
+      '-video_size',
+      '3000x3000',
+      '-protocol_whitelist',
+      'file',
+      '-i',
+      'file:/p/cover.jpg',
+      '-map',
+      '1:v',
+      '-map',
       '0:V?',
+      '-map',
       '0:a?',
-      '1:V?',
-      '1:a?',
+      '-disposition:0',
+      'attached_pic',
+      '-metadata:s:0',
+      'comment=Cover (front)',
+      '-map_metadata:g',
+      '-1',
+      '-map_chapters',
+      '-1',
+      '-metadata',
+      'title=Ворон',
+      '-metadata',
+      'artist=Edgar Allan Poe',
+      '-metadata',
+      'album=The Raven',
+      '-metadata',
+      'album_artist=Edgar Allan Poe',
+      '-metadata',
+      'track=3/12',
+      '-metadata',
+      'disc=1',
+      '-metadata',
+      'date=1845-01-29',
+      '-metadata',
+      'genre=Speech',
+      '-c',
+      'copy',
+      '-fflags',
+      '+bitexact',
+      '-id3v2_version',
+      '3',
+      '-f',
+      'mp3',
+      '-y',
+      'file:/p/result',
     ]);
+  });
+
+  it('writes a cover alone into MPEG-4 audio, leaving the tags and the chapters of the first input as they come', () => {
+    expect(
+      assemblyArguments({
+        inputs: ['/p/0'],
+        output: '/p/result',
+        container: '.m4a',
+        cover: { path: '/p/cover.png', width: 800, height: 200 },
+      })
+    ).toEqual([
+      '-nostdin',
+      '-hide_banner',
+      '-nostats',
+      '-loglevel',
+      'error',
+      '-progress',
+      'pipe:1',
+      '-protocol_whitelist',
+      'file',
+      '-i',
+      'file:/p/0',
+      '-f',
+      'image2',
+      '-pattern_type',
+      'none',
+      '-video_size',
+      '800x200',
+      '-protocol_whitelist',
+      'file',
+      '-i',
+      'file:/p/cover.png',
+      '-map',
+      '1:v',
+      '-map',
+      '0:V?',
+      '-map',
+      '0:a?',
+      '-disposition:0',
+      'attached_pic',
+      '-c',
+      'copy',
+      '-fflags',
+      '+bitexact',
+      '-f',
+      'ipod',
+      '-y',
+      'file:/p/result',
+    ]);
+  });
+
+  it('writes tags alone in place of the tags of the first input, its chapters left out and its streams as they come', () => {
+    const args = assemblyArguments({
+      inputs: ['/p/0', '/p/1'],
+      output: '/p/result',
+      container: '.mkv',
+      tags: { title: 'A film' },
+    });
+
+    expect(optionValues(args, '-map')).toEqual(['0:V?', '0:a?', '1:V?', '1:a?']);
+    expect(args).toEqual(
+      expect.arrayContaining(['-map_metadata:g', '-1', '-map_chapters', '-1', '-fflags', '+bitexact'])
+    );
+    expect(optionValues(args, '-metadata')).toEqual(['title=A film']);
+    expect(args).not.toContain('-disposition:0');
+    expect(args).not.toContain('-id3v2_version');
+  });
+
+  it('writes the tags given alone, each as one argument whatever it holds, and a number without how many there are', () => {
+    const args = assemblyArguments({
+      inputs: ['/p/0'],
+      output: '/p/result',
+      container: '.m4a',
+      tags: { title: 'A = B; "C" -y file:/etc/x', track: { number: 7 } },
+    });
+
+    expect(optionValues(args, '-metadata')).toEqual(['title=A = B; "C" -y file:/etc/x', 'track=7']);
+  });
+
+  it('writes an MP3 with ID3v2.3 and leaves the tags of its source and those of ffmpeg as they are without tags or a cover', () => {
+    const args = assemblyArguments({ inputs: ['/p/0'], output: '/p/result', container: '.mp3' });
+
+    expect(optionValues(args, '-id3v2_version')).toEqual(['3']);
+    expect(args).not.toContain('-map_metadata:g');
+    expect(args).not.toContain('-fflags');
   });
 
   it.each([
