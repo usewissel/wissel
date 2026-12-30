@@ -72,7 +72,11 @@ const downloadTagsSchema = z
     albumArtist: tagTextSchema.optional(),
     track: tagPositionSchema.optional(),
     disc: tagPositionSchema.optional(),
-    date: z.union([z.string().regex(/^\d{4}$/), z.iso.date()]).optional(),
+    date: z
+      .union([z.string().regex(/^\d{4}$/), z.iso.date()], {
+        error: 'A date is a year, YYYY, or a day of the calendar, YYYY-MM-DD',
+      })
+      .optional(),
     genre: tagTextSchema.optional(),
   })
   .refine((tags) => Object.values(tags).some((tag) => tag !== undefined), 'Tags hold at least one tag');

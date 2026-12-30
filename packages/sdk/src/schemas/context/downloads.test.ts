@@ -199,7 +199,7 @@ describe('downloadRequestSchema', () => {
       'refuses the date %j',
       (date) => {
         expect(downloadRequestSchema.safeParse({ ...tagged, tags: { date } }).error?.issues).toMatchObject([
-          { path: ['tags', 'date'] },
+          { path: ['tags', 'date'], message: 'A date is a year, YYYY, or a day of the calendar, YYYY-MM-DD' },
         ]);
       }
     );
