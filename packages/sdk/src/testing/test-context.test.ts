@@ -412,6 +412,26 @@ describe('createTestContext', () => {
       });
     });
 
+    it('a download whose cover is on a site the plugin does not declare, as forbidden', async () => {
+      const covered = createTestContext({ manifest });
+      const request = {
+        streams: [{ url: 'https://archive.org/x.mp3' }],
+        path: 'x.mp3',
+        tags: { title: 'X' },
+        cover: 'https://archive.org/x.jpg',
+      };
+
+      await covered.ctx.downloads.enqueue(request);
+      await expect(
+        covered.ctx.downloads.enqueue({ ...request, cover: 'https://example.com/x.jpg' })
+      ).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'forbidden',
+        message: expect.stringMatching(/^ctx\.downloads\.enqueue was refused: https:\/\/example\.com\/x\.jpg is not/),
+      });
+      expect(covered.downloads).toEqual([request]);
+    });
+
     it('a download past the most the queue holds of a plugin, as too-large', async () => {
       const queueing = createTestContext({ manifest });
       const download = (index: number) =>

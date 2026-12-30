@@ -126,8 +126,8 @@ export type DownloadsPart = 'queue' | 'transfers' | 'history' | 'retryable';
 export interface Downloads {
   /**
    * Queues `request`, a download request of the plugin `plugin` that parsed (`ctx.downloads.enqueue`), without waiting
-   * for the download. Throws a `HostError`: `forbidden` for a stream outside the plugin's sites; `too-large` while the
-   * queue holds the most items of the plugin it holds.
+   * for the download. Throws a `HostError`: `internal` for tags or a cover, not available yet; `forbidden` for a stream
+   * outside the plugin's sites; `too-large` while the queue holds the most items of the plugin it holds.
    */
   enqueue(plugin: string, request: DownloadRequest): void;
   /** Those of `keys` that name an item of the plugin `plugin` that finished, in their order. */
@@ -786,6 +786,14 @@ export function createDownloads({
 
   return {
     enqueue(plugin, request) {
+      if (request.tags !== undefined || request.cover !== undefined) {
+        throw createHostError({
+          code: 'internal',
+          message:
+            'ctx.downloads.enqueue was refused: writing tags or a cover into a download is not available in this version of Wissel yet',
+        });
+      }
+
       const sites = plugins.runnable(plugin)?.sites ?? [];
       const outside = request.streams.find((requested) => !sitesAllow(sites, new URL(requested.url).hostname));
 

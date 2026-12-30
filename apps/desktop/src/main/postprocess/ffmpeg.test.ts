@@ -94,6 +94,7 @@ describe('assemblyArguments', () => {
     ['.mkv', 'matroska'],
     ['.webm', 'webm'],
     ['.ts', 'mpegts'],
+    ['.mp3', 'mp3'],
   ] as const)('writes %s with the muxer %s', (container, muxer) => {
     const args = assemblyArguments({ inputs: ['/p/0'], output: '/p/result', container });
 

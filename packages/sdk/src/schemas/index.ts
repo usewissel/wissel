@@ -12,6 +12,8 @@ export {
   downloadRequestSchema,
   itemKeySchema,
   itemKeysSchema,
+  MAX_COVER_BYTES,
+  MAX_COVER_SIDE,
   MAX_QUEUED_DOWNLOADS,
   streamSchema,
 } from './context/downloads.js';

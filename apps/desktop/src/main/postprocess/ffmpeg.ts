@@ -14,6 +14,7 @@ const MUXERS: Record<ContainerExtension, string> = {
   '.mkv': 'matroska',
   '.webm': 'webm',
   '.ts': 'mpegts',
+  '.mp3': 'mp3',
 };
 
 /** Files on the disk put together in one, as they are, with nothing re-encoded. */

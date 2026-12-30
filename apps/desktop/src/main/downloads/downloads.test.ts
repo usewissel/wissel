@@ -396,6 +396,21 @@ describe('createDownloads', () => {
       expect(downloads.counts()).toEqual({ queue: 1, history: 5 });
     });
 
+    it('refuses tags and a cover as not available yet', () => {
+      const downloads = create();
+
+      for (const fields of [{ tags: { title: 'X' } }, { cover: 'https://archive.org/x.jpg' }]) {
+        expect(refusal(() => downloads.enqueue(PLUGIN, file('x.mp3', fields)))).toMatchObject({
+          name: 'HostError',
+          code: 'internal',
+          message:
+            'ctx.downloads.enqueue was refused: writing tags or a cover into a download is not available in this version of Wissel yet',
+        });
+      }
+
+      expect(downloads.counts().queue).toBe(0);
+    });
+
     it("refuses a stream outside the plugin's sites as forbidden", () => {
       expect(
         refusal(() => create().enqueue(PLUGIN, file('x', { streams: [{ url: 'https://example.com/x' }] })))
