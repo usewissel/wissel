@@ -131,8 +131,12 @@ export interface Context<S extends SettingsOf<S> = SettingsValues> {
 
 /** What a plugin's entry point exports by default. */
 export interface Plugin<S extends SettingsOf<S> = SettingsValues> {
-  /** Handles a link the user handed to the plugin. From here the plugin leads (ADR-0004). */
-  handle(url: string, ctx: Context<S>): Promise<void>;
+  /**
+   * Handles a link the user handed to the plugin. From here the plugin leads (ADR-0004). It may resolve with a summary
+   * of the run, a text the host shows as the run finished, cut to 1000 characters; resolving with anything else but a
+   * text or nothing fails the run.
+   */
+  handle(url: string, ctx: Context<S>): Promise<string | void>;
 }
 
 /** Gives a plugin its type, with `ctx` typed in `handle`: `export default definePlugin({ async handle(url, ctx) {} })`. */

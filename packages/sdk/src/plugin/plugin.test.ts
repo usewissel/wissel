@@ -28,6 +28,25 @@ describe('definePlugin', () => {
     });
   });
 
+  it('takes a handle that resolves with a summary of its run, or with nothing', () => {
+    definePlugin({
+      async handle(_, ctx) {
+        const [state] = await ctx.downloads.states(['track-1']);
+
+        return state.downloaded ? 'Every track was downloaded before' : undefined;
+      },
+    });
+
+    definePlugin({
+      async handle() {
+        await Promise.resolve();
+      },
+    });
+
+    // @ts-expect-error A summary is a text.
+    definePlugin({ handle: () => Promise.resolve(3) });
+  });
+
   it('types the settings a plugin declares, as a type or as an interface', () => {
     type Settings = { quality: 'best' | 'audio'; limit: number };
     interface SettingsInterface {

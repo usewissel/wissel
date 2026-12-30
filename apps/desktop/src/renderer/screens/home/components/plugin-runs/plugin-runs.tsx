@@ -21,7 +21,8 @@ const STOPPED = {
 /**
  * The last run of each plugin that has one, in the order they started: the plugin, the link it was handed, and where
  * its handling stands, with the plugin's first request that the user sign in, or else the first picker it keeps open,
- * while it runs; a run that is going on can be cancelled, and one that is over closed.
+ * while it runs, and the summary the plugin gave once it finished; a run that is going on can be cancelled, and one
+ * that is over closed.
  */
 export function PluginRuns() {
   const { t } = useTranslation();
@@ -94,11 +95,16 @@ function PluginRun({ run, name, picker, signIn }: PluginRunProps) {
             aria-label={t('home.runs.running', { name })}
           />
         )}
-        {status.kind === 'finished' && (
-          <Text size="s" color="success">
-            {t('home.runs.finished')}
-          </Text>
-        )}
+        {status.kind === 'finished' &&
+          (status.summary === undefined ? (
+            <Text size="s" color="success">
+              {t('home.runs.finished')}
+            </Text>
+          ) : (
+            <Text size="s" color="success" className={classes.message} dir="auto">
+              {status.summary}
+            </Text>
+          ))}
         {status.kind === 'cancelled' && (
           <Text size="s" color="secondary">
             {t('home.runs.cancelled')}
@@ -168,14 +174,14 @@ function Failure({ error }: { error: Thrown }) {
 
   if (error.name === 'Error' && error.message !== '') {
     return (
-      <Text size="s" className={classes.error} dir="auto">
+      <Text size="s" className={classes.message} dir="auto">
         {error.message}
       </Text>
     );
   }
 
   return (
-    <Text size="s" color="danger" className={classes.error}>
+    <Text size="s" color="danger" className={classes.message}>
       {t('home.runs.failed', { error: `${error.name}: ${error.message}` })}
     </Text>
   );

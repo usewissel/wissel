@@ -75,7 +75,7 @@ function started(exported: unknown, importModule?: ImportModule) {
 }
 
 /** A sandbox of a plugin whose `handle` is `handle`, once it says it is ready. */
-async function ready(handle: (url: string, ctx: Context) => Promise<void>) {
+async function ready(handle: (url: string, ctx: Context) => Promise<unknown>) {
   const sandbox = started({ handle });
 
   expect(await sandbox.next()).toEqual({ type: 'ready' });
@@ -133,6 +133,33 @@ describe('startSandbox', () => {
     await sandbox.next();
 
     expect(titles).toEqual(['ru: Сохранить фильм', 'en: Save фильм']);
+  });
+
+  it('tells the summary handle resolved with, and none for an empty text', async () => {
+    const sandbox = await ready((url) => Promise.resolve(url.endsWith('empty') ? '' : 'Queued 3 tracks\nAll new'));
+
+    sandbox.send({ type: 'run', run: 1, url: URL, ...TEXTS });
+    sandbox.send({ type: 'run', run: 2, url: `${URL}/empty`, ...TEXTS });
+
+    expect(await sandbox.next()).toEqual({ type: 'returned', run: 1, summary: 'Queued 3 tracks\nAll new' });
+    expect(await sandbox.next()).toEqual({ type: 'returned', run: 2 });
+  });
+
+  it.each([
+    [3, 'a value of the type number'],
+    [null, 'null'],
+    [['Queued 3 tracks'], 'an array'],
+    [{ summary: 'Queued 3 tracks' }, 'a value of the type object'],
+  ])('fails a run whose handle resolved with %j, which is no text, as a TypeError', async (value, described) => {
+    const sandbox = await ready(() => Promise.resolve(value));
+
+    sandbox.send({ type: 'run', run: 1, url: URL, ...TEXTS });
+
+    expect(await sandbox.next()).toEqual({
+      type: 'threw',
+      run: 1,
+      error: { name: 'TypeError', message: `handle resolved with ${described}, where a summary is a text or nothing` },
+    });
   });
 
   it('tells what handle threw, whether an error or anything else', async () => {

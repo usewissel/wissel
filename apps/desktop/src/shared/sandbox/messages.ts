@@ -21,8 +21,8 @@ export const sandboxMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('call'), run: idSchema, call: idSchema, name: z.string(), args: z.unknown() }),
   /** The plugin reports progress in the run `run`, as it passed it, for the main process to parse. */
   z.strictObject({ type: z.literal('progress'), run: idSchema, progress: z.unknown() }),
-  /** The plugin's `handle` returned in the run `run`. */
-  z.strictObject({ type: z.literal('returned'), run: idSchema }),
+  /** The plugin's `handle` returned in the run `run`, with the summary it resolved with, if it gave one. */
+  z.strictObject({ type: z.literal('returned'), run: idSchema, summary: z.string().optional() }),
   /** The plugin's `handle` threw in the run `run`. */
   z.strictObject({ type: z.literal('threw'), run: idSchema, error: thrownSchema }),
 ]);

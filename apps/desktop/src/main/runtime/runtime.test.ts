@@ -181,6 +181,28 @@ describe('createRuntime', () => {
     expect(status).toEqual({ kind: 'failed', error: { name: 'RangeError', message: `${'x'.repeat(999)}…` } });
   });
 
+  it('tells the summary the plugin gave as its run finished, cut down to a length the interface can show', async () => {
+    const { runtime, sandbox } = await running();
+
+    sandbox.events.message({ type: 'returned', run: 1, summary: `Queued 3 tracks\n${'x'.repeat(5000)}` });
+
+    expect(runtime.runs()[0].status).toEqual({
+      kind: 'finished',
+      summary: `Queued 3 tracks\n${'x'.repeat(1000 - 17)}…`,
+    });
+  });
+
+  it.each([
+    [`${'x'.repeat(998)}😀 and more`, `${'x'.repeat(998)}…`],
+    [`${'x'.repeat(997)}😀 and more`, `${'x'.repeat(997)}😀…`],
+  ])('never cuts a surrogate pair in two, as of %#', async (message, clipped) => {
+    const { runtime, sandbox } = await running();
+
+    sandbox.events.message({ type: 'threw', run: 1, error: { name: 'Error', message } });
+
+    expect(runtime.runs()[0].status).toEqual({ kind: 'failed', error: { name: 'Error', message: clipped } });
+  });
+
   it("fails a run whose plugin's code could not be loaded, and closes its sandbox", async () => {
     const { runtime, opened, set } = setUp();
 
@@ -467,6 +489,7 @@ describe('createRuntime', () => {
 
     it.each([
       ['returns', { type: 'returned', run: 1 }],
+      ['returns with a summary', { type: 'returned', run: 1, summary: 'Queued 3 tracks' }],
       ['throws', { type: 'threw', run: 1, error: { name: 'AbortError', message: 'The run was cancelled' } }],
     ])('cancels the run once the plugin %s, and keeps its sandbox', async (_case, ending) => {
       const { runtime, sandbox } = await running();

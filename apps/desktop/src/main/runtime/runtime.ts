@@ -29,13 +29,14 @@ const MAX_MESSAGE_LENGTH = 1000;
 
 /**
  * Where a run stands: running, with the progress the plugin last reported and whether the user asked to cancel it;
- * finished, once `handle` returned; cancelled, once the plugin ended the run after the user cancelled it, or did not end
- * it in time and its sandbox was closed; failed, once the plugin threw or its code could not be loaded; or stopped by
- * the host, because the plugin changed, its sandbox went away, or its code did not load in time.
+ * finished, once `handle` returned, with the summary it resolved with, if it gave one; cancelled, once the plugin ended
+ * the run after the user cancelled it, or did not end it in time and its sandbox was closed; failed, once the plugin
+ * threw or its code could not be loaded; or stopped by the host, because the plugin changed, its sandbox went away, or
+ * its code did not load in time.
  */
 export type RunStatus =
   | { kind: 'running'; progress: number | null; cancelling: boolean }
-  | { kind: 'finished' }
+  | { kind: 'finished'; summary?: string }
   | { kind: 'cancelled' }
   | { kind: 'failed'; error: Thrown }
   | { kind: 'stopped'; reason: 'changed' | 'gone' | 'timed-out' };
@@ -392,7 +393,10 @@ export function createRuntime({ plugins, openSandbox, handlers }: RuntimeOptions
       } else if (!isLive(plugin, message.run)) {
         end(plugin, { kind: 'cancelled' });
       } else if (message.type === 'returned') {
-        end(plugin, { kind: 'finished' });
+        end(plugin, {
+          kind: 'finished',
+          ...(message.summary !== undefined && { summary: clip(message.summary, MAX_MESSAGE_LENGTH) }),
+        });
       } else {
         end(plugin, { kind: 'failed', error: clipped(message.error) });
       }
@@ -507,6 +511,21 @@ function clipped({ name, message }: Thrown): Thrown {
   return { name: clip(name, MAX_NAME_LENGTH), message: clip(message, MAX_MESSAGE_LENGTH) };
 }
 
+/**
+ * `text`, or, if it is longer than `length` code units, as many of them as leave room for an ellipsis after them, and
+ * the ellipsis: never one half of a surrogate pair without the other.
+ */
 function clip(text: string, length: number): string {
-  return text.length > length ? `${text.slice(0, length - 1)}…` : text;
+  if (text.length <= length) {
+    return text;
+  }
+
+  const end = isHighSurrogate(text.charCodeAt(length - 2)) ? length - 2 : length - 1;
+
+  return `${text.slice(0, end)}…`;
+}
+
+/** Whether `code`, a UTF-16 code unit, is the first half of a surrogate pair. */
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
 }
