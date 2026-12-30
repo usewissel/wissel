@@ -1,3 +1,5 @@
+import { MAX_COVER_SIDE } from '@wissel/sdk/schemas';
+
 /** The most bytes an image from a site may hold for the host to show it. */
 export const MAX_IMAGE_BYTES = 2 * 2 ** 20;
 
@@ -12,6 +14,17 @@ export interface SiteImage {
   bytes: Uint8Array;
   type: ImageType;
 }
+
+/**
+ * The cover of a download as it came from a site: a JPEG or PNG image the host writes into the download, with its
+ * size in pixels; or why it is none, the status the site answered with, bytes of another type or of no image, or a
+ * body or a side larger than the host takes.
+ */
+export type SiteCover =
+  | { kind: 'image'; bytes: Uint8Array; type: 'image/jpeg' | 'image/png'; width: number; height: number }
+  | { kind: 'status'; status: number }
+  | { kind: 'type' }
+  | { kind: 'too-large' };
 
 /** The type of an image and the size, in pixels, a decoder makes it. */
 export interface ImageInfo {
@@ -42,6 +55,25 @@ export function siteImage(bytes: Uint8Array): SiteImage | undefined {
   }
 
   return { bytes, type: info.type };
+}
+
+/**
+ * `bytes` as the cover of a download, if they are a JPEG or a PNG image with no side larger than `MAX_COVER_SIDE`
+ * pixels, as its header tells (`imageInfo`); `type` for any other image, one with a side of no pixels and what is no
+ * image; `too-large` for a larger side.
+ */
+export function coverImage(bytes: Uint8Array): Exclude<SiteCover, { kind: 'status' }> {
+  const info = imageInfo(bytes);
+
+  if (!info || (info.type !== 'image/jpeg' && info.type !== 'image/png') || info.width === 0 || info.height === 0) {
+    return { kind: 'type' };
+  }
+
+  if (info.width > MAX_COVER_SIDE || info.height > MAX_COVER_SIDE) {
+    return { kind: 'too-large' };
+  }
+
+  return { kind: 'image', bytes, type: info.type, width: info.width, height: info.height };
 }
 
 /**

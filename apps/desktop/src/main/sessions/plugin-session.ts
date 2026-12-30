@@ -2,7 +2,7 @@ import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { isHostError } from '@wissel/sdk';
 import type { HttpRequest } from '@wissel/sdk';
-import { MAX_HTTP_BODY_BYTES } from '@wissel/sdk/schemas';
+import { MAX_COVER_BYTES, MAX_HTTP_BODY_BYTES } from '@wissel/sdk/schemas';
 import { app, net, session } from 'electron';
 import type { Session } from 'electron';
 
@@ -13,8 +13,8 @@ import { startGate } from './gate';
 import type { Gate, ResolvedAddress } from './gate';
 import { makeRequest } from './http';
 import type { HttpRequestContext, HttpResponse } from './http';
-import { MAX_IMAGE_BYTES, siteImage } from './images';
-import type { SiteImage } from './images';
+import { coverImage, MAX_IMAGE_BYTES, siteImage } from './images';
+import type { SiteCover, SiteImage } from './images';
 import { pluginPartition } from './partitions';
 import type { RequestContext } from './request';
 import { createSessions } from './sessions';
@@ -34,11 +34,20 @@ const IMAGE_REQUEST: Pick<HttpRequestContext, 'call' | 'limit'> = {
   limit: { bytes: MAX_IMAGE_BYTES, reason: 'the most an image the host shows may hold' },
 };
 
+/** What a request for the cover of a download is made for. */
+const COVER_REQUEST: Pick<HttpRequestContext, 'call' | 'limit'> = {
+  call: 'A request for a cover',
+  limit: { bytes: MAX_COVER_BYTES, reason: 'the most a cover of a download may hold' },
+};
+
 /** What the request of a stream of a download is made for. */
 const DOWNLOAD_CALL = 'A download';
 
 /** The types of image the host asks a site for: those it shows. */
 const IMAGE_ACCEPT = 'image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.8';
+
+/** The types of image the host asks a site for as the cover of a download: those it writes into a download. */
+const COVER_ACCEPT = 'image/jpeg,image/png';
 
 /** A plugin's session, set up for its requests, and the gate every connection of the session goes through. */
 interface PluginSession {
@@ -56,6 +65,14 @@ export interface PluginSessions {
    * if the request is refused or fails, `signal` stops it, or what comes is no such image.
    */
   image(plugin: string, url: string, signal: AbortSignal): Promise<SiteImage | undefined>;
+  /**
+   * The image at `url` as the cover of a download of the plugin `plugin`, requested in its session as `request` makes
+   * requests, asking for a JPEG or a PNG, with a body of at most 16 MiB: the image, if its status is a success and its
+   * bytes hold a cover the host writes (`coverImage`); otherwise why there is none, the status, bytes of another type,
+   * or a body or a side too large. Rejects as `makeRequest` does once the request is refused or fails on the way, or
+   * `signal` stops it.
+   */
+  cover(plugin: string, url: string, signal: AbortSignal): Promise<SiteCover>;
   /**
    * Fetches `stream`, a stream of a download of the plugin `plugin`, in its session (`streamRequest`), with no limit on
    * its body, which goes to the sink `receive` gives for the response's head; stopped once `signal` is aborted.
@@ -90,8 +107,8 @@ export interface PluginSessionsOptions {
  * the sites the plugin may reach at the time, none while it may not run, and resolves names as the session does. The
  * session's filter cancels every request outside those sites as well, and the session refuses every permission a page
  * in it asks for or is checked against, devices included. The requests of `ctx.http`, those for the images the host
- * shows from the plugin's sites, and those of the streams of its downloads are made in it with `net.request`
- * (`makeRequest`, `streamRequest`).
+ * shows from the plugin's sites, and those of the covers and the streams of its downloads are made in it with
+ * `net.request` (`makeRequest`, `streamRequest`).
  */
 export async function createPluginSessions({ plugins, languages }: PluginSessionsOptions): Promise<PluginSessions> {
   const userAgent = chromeUserAgent(app.userAgentFallback, app.getName());
@@ -167,6 +184,25 @@ export async function createPluginSessions({ plugins, languages }: PluginSession
 
         throw error;
       }
+    },
+    async cover(plugin, url, signal) {
+      let response: HttpResponse;
+
+      try {
+        response = await send(plugin, { url, headers: { Accept: COVER_ACCEPT } }, signal, COVER_REQUEST);
+      } catch (error) {
+        if (isHostError(error) && error.code === 'too-large') {
+          return { kind: 'too-large' };
+        }
+
+        throw error;
+      }
+
+      if (response.status < 200 || response.status >= 300) {
+        return { kind: 'status', status: response.status };
+      }
+
+      return coverImage(response.body);
     },
     async stream(plugin, stream, signal, receive) {
       return streamRequest(stream, { ...(await contextOf(plugin, signal)), call: DOWNLOAD_CALL }, receive);
