@@ -8,6 +8,7 @@ import type { Item } from './item';
 import { fileKey } from './keys';
 import { filePath } from './paths';
 import type { settings } from './settings';
+import { fileTags, itemCover, takesTags } from './tags';
 
 type Settings = SettingsValuesOf<typeof settings>;
 
@@ -26,7 +27,8 @@ const MAX_ITEM_TITLE = 300;
  * which format to save in the picker, under a question of the item's kind, such as `format-audio`, so that a format
  * remembered for one album answers for the next. It queues the files of the format chosen that the history does not
  * hold yet, or all of them again when it holds all, in a folder named after the item, as its settings say, and writes
- * the item's metadata beside them in a JSON file named after its identifier, as they say too.
+ * the item's metadata beside them in a JSON file named after its identifier, as they say too. Into the MP3 and MPEG-4
+ * audio files it has the host write the tags the metadata tell and the item's cover, unless its settings say not to.
  */
 export default definePlugin<Settings>({
   async handle(url, ctx) {
@@ -60,11 +62,11 @@ export default definePlugin<Settings>({
       return;
     }
 
-    const { itemFolder, metadata } = await ctx.settings.get();
+    const { itemFolder, metadata, tags } = await ctx.settings.get();
     const folder = itemFolder ? item.title : undefined;
     const missing = choice.files.filter((file) => !downloaded.has(file.key));
 
-    await queue(item, missing.length > 0 ? missing : choice.files, folder, ctx);
+    await queue(item, missing.length > 0 ? missing : choice.files, { folder, tagged: tags }, ctx);
 
     if (metadata) {
       await ctx.files.write(filePath(folder, `${identifier}.json`), `${JSON.stringify(item.metadata, null, 2)}\n`);
@@ -135,27 +137,30 @@ async function downloadedOf(files: readonly KeyedFile[], ctx: Context<Settings>)
 
 /**
  * Queues `files` of `item`, each downloaded from the item's address of it into `folder`, if one is given, under its
- * key, with its title, or else its name, and the item's image. When the queue takes no more of the plugin's downloads,
- * throws an `Error` that tells the user how many of the files were queued.
+ * key, with its title, or else its name, and the item's image; an MP3 or MPEG-4 audio file with the tags the metadata
+ * tell of it and the item's cover, if it has one, when `tagged`. When the queue takes no more of the plugin's
+ * downloads, throws an `Error` that tells the user how many of the files were queued.
  */
 async function queue(
   item: Item,
   files: readonly KeyedFile[],
-  folder: string | undefined,
+  { folder, tagged }: { folder: string | undefined; tagged: boolean },
   ctx: Context<Settings>
 ): Promise<void> {
-  const encoded = encodeURIComponent(item.identifier);
+  const cover = tagged ? itemCover(item) : undefined;
 
   for (const [index, file] of files.entries()) {
+    const tags = tagged && takesTags(file.name) ? fileTags(item, file) : undefined;
+
     try {
       await ctx.downloads.enqueue({
-        streams: [
-          { url: `https://archive.org/download/${encoded}/${file.name.split('/').map(encodeURIComponent).join('/')}` },
-        ],
+        streams: [{ url: downloadUrl(item.identifier, file.name) }],
         path: filePath(folder, file.name),
         key: file.key,
         title: clip(file.title ?? file.name.split('/').at(-1) ?? file.name, MAX_ITEM_TITLE),
-        thumbnail: `https://archive.org/services/img/${encoded}`,
+        thumbnail: `https://archive.org/services/img/${encodeURIComponent(item.identifier)}`,
+        ...(tags && { tags }),
+        ...(cover && takesTags(file.name) && { cover: downloadUrl(item.identifier, cover.name) }),
       });
     } catch (error) {
       if (isHostError(error) && error.code === 'too-large') {
@@ -165,4 +170,9 @@ async function queue(
       throw error;
     }
   }
+}
+
+/** The address the file `name` of the item `identifier` is downloaded from. */
+function downloadUrl(identifier: string, name: string): string {
+  return `https://archive.org/download/${encodeURIComponent(identifier)}/${name.split('/').map(encodeURIComponent).join('/')}`;
 }

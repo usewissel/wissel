@@ -22,4 +22,16 @@ export const settings = defineSettings({
     },
     default: true,
   },
+  tags: {
+    type: 'toggle',
+    label: {
+      en: 'Write tags and a cover into MP3 and M4A files',
+      ru: 'Записывать теги и обложку в файлы MP3 и M4A',
+    },
+    description: {
+      en: 'From the metadata of the item and of each file; the cover is an image the uploader gave',
+      ru: 'Из метаданных элемента и файла; обложка — картинка, которую дал загрузивший',
+    },
+    default: true,
+  },
 });
