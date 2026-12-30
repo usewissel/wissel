@@ -109,7 +109,7 @@ describe('fileTags', () => {
     [{ date: '[1925]' }, undefined],
     [{ date: '1925-ish', year: 'c. 1925' }, undefined],
   ])("takes the item's date or year %j as %j", (fields, date) => {
-    const item = albumWith({ date: undefined, year: undefined, ...fields });
+    const item = albumWith({ year: undefined, ...fields });
 
     expect(fileTags(item, track())?.date).toBe(date);
   });
