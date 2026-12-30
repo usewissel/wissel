@@ -1,0 +1,26 @@
+.scroller {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.rows {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  position: absolute;
+  right: 0;
+  left: 0;
+  box-sizing: border-box;
+  padding-bottom: var(--uu-space-xs);
+}
+
+.waiting {
+  height: 100%;
+  border-radius: var(--uu-radius-m);
+  background-color: var(--uu-color-neutral-a5);
+}

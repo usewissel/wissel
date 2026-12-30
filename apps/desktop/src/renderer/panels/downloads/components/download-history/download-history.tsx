@@ -1,17 +1,19 @@
-import { useState } from 'react';
-import { Button, Text } from '@urapps/ui';
+import { useRef, useState } from 'react';
+import { Button, Text, Tooltip } from '@urapps/ui';
+import type { TextColor } from '@urapps/ui';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
-import { DOWNLOADS_PAGE } from '../../../../../shared/ipc/downloads';
 import type { HistoryItem } from '../../../../../shared/ipc/downloads';
 import { downloadThumbnailUrl } from '../../../../../shared/ipc/media';
 import { formatSize } from '../../../../components';
 import { client, failureMessage } from '../../../../ipc/client';
 import { useHostStore } from '../../../../state/store';
-import { itemTitle, pluginName, pluginRunnable } from '../../items';
+import { itemTitle, pluginName, pluginRunnable, withNotice } from '../../items';
 import { useListPages } from '../../use-list-pages';
-import { DownloadRow } from '../download-row';
+import { useVisibleRange } from '../../use-visible-range';
+import { DOWNLOAD_ROW_HEIGHT, DownloadRow } from '../download-row';
+import { VirtualList } from '../virtual-list';
 
 import classes from './download-history.module.css';
 
@@ -34,17 +36,18 @@ const NO_ACCESS = new Set(['EPERM', 'EACCES']);
 const NO_SPACE = 'ENOSPC';
 
 /**
- * The history of downloads, the last to end first, a page at a time: how each item ended, with the saved file of one
- * that finished to show in Finder, and the others to retry while their plugin may run. Tells that nothing has been
- * downloaded while the history is empty, and why the history could not be had, above what is shown of it.
+ * The history of downloads, the last to end first, in a list that draws the rows in view alone and asks for their
+ * pages: how each item ended, with the saved file of one that finished to show in Finder, and the others to retry
+ * while their plugin may run. Tells that nothing has been downloaded while the history is empty, and why the history
+ * could not be had, above what is shown of it.
  */
 export function DownloadHistory() {
   const { t } = useTranslation();
   const { count, changes } = useHostStore((state) => state.history);
   const plugins = useHostStore((state) => state.plugins);
-  const [pages, setPages] = useState(1);
-  const shown = Math.min(count, pages * DOWNLOADS_PAGE);
-  const { rows, error } = useListPages(askHistoryPage, changes, 0, shown);
+  const { scrollerRef, start, end } = useVisibleRange(count, DOWNLOAD_ROW_HEIGHT);
+  const { rows, error } = useListPages(askHistoryPage, changes, start, end);
+  const [notices, setNotices] = useState<ReadonlyMap<number, Notice>>(() => new Map());
 
   if (count === 0) {
     return <Text color="secondary">{t('downloads.empty')}</Text>;
@@ -57,39 +60,25 @@ export function DownloadHistory() {
           {t('downloads.failed', { message: error })}
         </Text>
       )}
-      <ul className={classes.items}>
-        {rows.map(
-          (item) =>
-            item && (
-              <HistoryRow
-                key={item.id}
-                item={item}
-                plugin={pluginName(plugins, item.plugin)}
-                runnable={pluginRunnable(plugins, item.plugin)}
-              />
-            )
+      <VirtualList
+        label={t('downloads.history.label')}
+        count={count}
+        rowHeight={DOWNLOAD_ROW_HEIGHT}
+        start={start}
+        rows={rows}
+        scrollerRef={scrollerRef}>
+        {(item) => (
+          <HistoryRow
+            item={item}
+            plugin={pluginName(plugins, item.plugin)}
+            runnable={pluginRunnable(plugins, item.plugin)}
+            notice={notices.get(item.id)}
+            onNotice={(notice) => setNotices((current) => withNotice(current, item.id, notice))}
+          />
         )}
-      </ul>
-      {shown < count && (
-        <Button
-          size="s"
-          variant="ghost"
-          color="secondary"
-          className={classes.more}
-          onClick={() => setPages((previous) => previous + 1)}>
-          {t('downloads.history.more')}
-        </Button>
-      )}
+      </VirtualList>
     </section>
   );
-}
-
-interface HistoryRowProps {
-  item: HistoryItem;
-  /** The name of the item's plugin. */
-  plugin: string;
-  /** Whether the item's plugin may run now, which a retry needs. */
-  runnable: boolean;
 }
 
 /** A word about a command the user gave on an item, as it turned out. */
@@ -98,39 +87,56 @@ interface Notice {
   color: 'warning' | 'danger';
 }
 
-function HistoryRow({ item, plugin, runnable }: HistoryRowProps) {
-  const { t } = useTranslation();
-  const [notice, setNotice] = useState<Notice | null>(null);
+interface HistoryRowProps {
+  item: HistoryItem;
+  /** The name of the item's plugin. */
+  plugin: string;
+  /** Whether the item's plugin may run now, which a retry needs. */
+  runnable: boolean;
+  /** The word about the last command the user gave on the item, if there is one. */
+  notice?: Notice;
+  /** Keeps a word about a command on the item, or forgets it with `null`. */
+  onNotice: (notice: Notice | null) => void;
+}
+
+/**
+ * An item of the history: how it ended, and below it the word about the last command the user gave on it, or else what
+ * the main process told of its failure, whole in a tooltip.
+ */
+function HistoryRow({ item, plugin, runnable, notice, onNotice }: HistoryRowProps) {
+  const { t, i18n } = useTranslation();
   const title = itemTitle(item);
   const { ending } = item;
+  const words = endingWords(ending, plugin, t, i18n.language);
+  const detail = failureDetail(ending);
 
   async function reveal() {
-    setNotice(null);
+    onNotice(null);
 
     try {
       if ((await client.invoke('downloads:reveal', { id: item.id })) === 'missing') {
-        setNotice({ text: t('downloads.history.missing'), color: 'warning' });
+        onNotice({ text: t('downloads.history.missing'), color: 'warning' });
       }
     } catch (cause) {
-      setNotice({ text: t('downloads.failed', { message: failureMessage(cause) }), color: 'danger' });
+      onNotice({ text: t('downloads.failed', { message: failureMessage(cause) }), color: 'danger' });
     }
   }
 
   async function retry() {
-    setNotice(null);
+    onNotice(null);
 
     try {
       const outcome = await client.invoke('downloads:retry', { id: item.id });
 
       if (outcome === 'unavailable') {
-        setNotice({ text: t('downloads.history.unavailable', { name: plugin }), color: 'warning' });
+        onNotice({ text: t('downloads.history.unavailable', { name: plugin }), color: 'warning' });
       }
 
       if (outcome === 'full') {
-        setNotice({ text: t('downloads.history.full', { name: plugin }), color: 'warning' });
+        onNotice({ text: t('downloads.history.full', { name: plugin }), color: 'warning' });
       }
     } catch (cause) {
-      setNotice({ text: t('downloads.failed', { message: failureMessage(cause) }), color: 'danger' });
+      onNotice({ text: t('downloads.failed', { message: failureMessage(cause) }), color: 'danger' });
     }
   }
 
@@ -139,6 +145,11 @@ function HistoryRow({ item, plugin, runnable }: HistoryRowProps) {
       title={title}
       plugin={plugin}
       thumbnail={item.thumbnail ? downloadThumbnailUrl(item.id) : undefined}
+      status={
+        <Text tag="span" size="xs" color={words.color}>
+          {words.text}
+        </Text>
+      }
       actions={
         ending.kind === 'finished' ? (
           <Button
@@ -161,60 +172,77 @@ function HistoryRow({ item, plugin, runnable }: HistoryRowProps) {
           </Button>
         )
       }>
-      <Ending ending={ending} plugin={plugin} />
-      {notice !== null && (
-        <Text size="s" color={notice.color}>
+      {notice ? (
+        <Text tag="span" size="xs" color={notice.color}>
           {notice.text}
         </Text>
-      )}
+      ) : detail !== undefined ? (
+        <WholeInTooltip text={detail} />
+      ) : undefined}
     </DownloadRow>
   );
 }
 
-/** How an item ended, in words, with what the main process told of a failure where it says more than the words. */
-function Ending({ ending, plugin }: { ending: HistoryItem['ending']; plugin: string }) {
-  const { t, i18n } = useTranslation();
+/** A text that may not fit its line, shown whole in a tooltip while the pointer rests on it. */
+function WholeInTooltip({ text }: { text: string }) {
+  const anchorRef = useRef<HTMLSpanElement>(null);
 
+  return (
+    <>
+      <span ref={anchorRef}>
+        <Text tag="span" size="xs" color="secondary">
+          {text}
+        </Text>
+      </span>
+      <Tooltip anchor={anchorRef} size="s" placement="top">
+        {text}
+      </Tooltip>
+    </>
+  );
+}
+
+/** How an item ended, in words, and in which color. */
+function endingWords(
+  ending: HistoryItem['ending'],
+  plugin: string,
+  t: TFunction,
+  language: string
+): { text: string; color: TextColor } {
   if (ending.kind === 'finished') {
-    return (
-      <Text size="s" color="success" className={classes.text}>
-        {t('downloads.history.finished', { path: ending.savedPath, size: formatSize(ending.size, i18n.language) })}
-      </Text>
-    );
+    return {
+      text: t('downloads.history.finished', { path: ending.savedPath, size: formatSize(ending.size, language) }),
+      color: 'success',
+    };
   }
 
   if (ending.kind === 'cancelled') {
-    return (
-      <Text size="s" color="secondary">
-        {t('downloads.history.cancelled')}
-      </Text>
-    );
+    return { text: t('downloads.history.cancelled'), color: 'secondary' };
   }
 
   if (ending.kind === 'stopped') {
-    return (
-      <Text size="s" color="warning">
-        {ending.reason === 'plugin'
+    return {
+      text:
+        ending.reason === 'plugin'
           ? t('downloads.history.stopped.plugin', { name: plugin })
-          : t('downloads.history.stopped.quit')}
-      </Text>
-    );
+          : t('downloads.history.stopped.quit'),
+      color: 'warning',
+    };
+  }
+
+  return { text: failureText(ending.failure, plugin, t), color: 'danger' };
+}
+
+/** What the main process told of the failure of an item that failed, where it says more than the words of the failure. */
+function failureDetail(ending: HistoryItem['ending']): string | undefined {
+  if (ending.kind !== 'failed') {
+    return undefined;
   }
 
   const { failure } = ending;
 
-  return (
-    <>
-      <Text size="s" color="danger">
-        {failureText(failure, plugin, t)}
-      </Text>
-      {failure.kind !== 'status' && !(failure.kind === 'file' && failure.code === NO_SPACE) && (
-        <Text size="xs" color="secondary" className={classes.text}>
-          {failure.message}
-        </Text>
-      )}
-    </>
-  );
+  return failure.kind === 'status' || (failure.kind === 'file' && failure.code === NO_SPACE)
+    ? undefined
+    : failure.message;
 }
 
 /** What went wrong with a download that failed, in words. */

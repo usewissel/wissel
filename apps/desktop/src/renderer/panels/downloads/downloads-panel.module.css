@@ -13,7 +13,6 @@
   gap: var(--uu-space-s);
   min-height: 0;
   padding: 0 var(--uu-space-l) var(--uu-space-l);
-  overflow: auto;
 }
 
 .failure {

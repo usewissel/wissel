@@ -14,3 +14,20 @@ export function pluginName(plugins: readonly InstalledPlugin[], id: string): str
 export function pluginRunnable(plugins: readonly InstalledPlugin[], id: string): boolean {
   return plugins.some((plugin) => plugin.id === id && plugin.enabled && plugin.status.kind === 'ready');
 }
+
+/** `notices` with `notice` about the item `id` in place of what it held about it, or without it for `null`. */
+export function withNotice<Notice>(
+  notices: ReadonlyMap<number, Notice>,
+  id: number,
+  notice: Notice | null
+): ReadonlyMap<number, Notice> {
+  const changed = new Map(notices);
+
+  if (notice === null) {
+    changed.delete(id);
+  } else {
+    changed.set(id, notice);
+  }
+
+  return changed;
+}

@@ -1,8 +1,10 @@
 .row {
   display: flex;
-  align-items: flex-start;
+  box-sizing: border-box;
+  align-items: center;
   gap: var(--uu-space-m);
-  padding: var(--uu-space-s) var(--uu-space-m);
+  height: 100%;
+  padding: var(--uu-space-xs) var(--uu-space-m);
   border: 1px solid var(--uu-color-neutral-200);
   border-radius: var(--uu-radius-m);
 }
@@ -30,7 +32,7 @@
   min-width: 0;
 }
 
-.title {
+.line {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

@@ -1,1 +1,1 @@
-export { DownloadRow } from './download-row';
+export { DOWNLOAD_ROW_HEIGHT, DownloadRow } from './download-row';
