@@ -11,7 +11,13 @@ import { hostWebContents, hostWindowFocused, isHostFrame, showHostWindow, showNo
 
 import { handleCall } from './calls';
 import { pluginDialogs } from './dialogs';
-import { handleDownloadCalls, mirrorDownloads, notifyWhenEmptied } from './downloads';
+import {
+  changeDownloadsPanel,
+  handleDownloadCalls,
+  handleDownloadsPanelCalls,
+  mirrorDownloads,
+  notifyWhenEmptied,
+} from './downloads';
 import { handleLinkCalls } from './links';
 import { createMirror } from './mirror';
 import { handlePickerCalls, mirrorPickers } from './pickers';
@@ -49,6 +55,7 @@ export function registerIpc({ plugins, matching, runtime, picker, downloads, set
       queue: { count: counts.queue, changes: 0 },
       transfers: downloads.transfers(),
       history: { count: counts.history, retryable: downloads.retryable(), changes: 0 },
+      downloadsPanel: { open: false, height: null },
     },
     (change) => hostWebContents()?.send('state:changed', change)
   );
@@ -58,13 +65,21 @@ export function registerIpc({ plugins, matching, runtime, picker, downloads, set
   mirrorPickers(mirror, picker);
   mirrorSignIns(mirror, signIn);
   mirrorDownloads(mirror, downloads);
-  notifyWhenEmptied(downloads, { focused: hostWindowFocused, show: showNotification, open: showHostWindow });
+  notifyWhenEmptied(downloads, {
+    focused: hostWindowFocused,
+    show: showNotification,
+    open() {
+      showHostWindow();
+      changeDownloadsPanel(mirror, { open: true });
+    },
+  });
   handleCall(ipcMain, 'state:snapshot', isHostFrame, () => mirror.snapshot());
   handlePluginCalls(ipcMain, isHostFrame, { plugins, signIn }, pluginDialogs);
   handleLinkCalls(ipcMain, isHostFrame, matching);
   handleRunCalls(ipcMain, isHostFrame, runtime, matching);
   handlePickerCalls(ipcMain, isHostFrame, picker);
   handleDownloadCalls(ipcMain, isHostFrame, downloads, revealFile);
+  handleDownloadsPanelCalls(ipcMain, isHostFrame, mirror);
   handleSettingsCalls(ipcMain, isHostFrame, settings);
   handleSignInCalls(ipcMain, isHostFrame, signIn);
 }

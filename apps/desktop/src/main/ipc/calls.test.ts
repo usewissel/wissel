@@ -16,6 +16,7 @@ const snapshot = {
   queue: { revision: 0, value: { count: 0, changes: 0 } },
   transfers: { revision: 0, value: [] },
   history: { revision: 0, value: { count: 0, retryable: 0, changes: 0 } },
+  downloadsPanel: { revision: 0, value: { open: false, height: null } },
 };
 
 function registerSnapshot() {

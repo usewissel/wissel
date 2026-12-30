@@ -51,17 +51,19 @@ function modulesNotImportedBy(module) {
   };
 }
 
-/** The screens of the host interface, none of which imports another (ADR-0018). */
-const rendererScreens = ['downloads', 'home'];
+/** The screens and the panels of the host interface, by folder, none of which imports another (ADR-0018). */
+const rendererViews = { screens: ['home'], panels: ['downloads'] };
 
-/** Refuses imports of the screens of the host interface other than `screen`. */
-function otherScreens(screen) {
-  const others = rendererScreens.filter((other) => other !== screen);
+/** Refuses imports of the screens and the panels of the host interface other than `view`. */
+function otherViews(view) {
+  const others = Object.values(rendererViews)
+    .flat()
+    .filter((other) => other !== view);
 
   return {
-    regex: `^(\\.\\./)+(screens/)?(${others.join('|')})(/|$)`,
+    regex: `^(\\.\\./)+((screens|panels)/)?(${others.join('|')})(/|$)`,
     message:
-      'A screen of the host interface imports no other screen; what screens share lives in components/ (ADR-0018).',
+      'A screen or a panel of the host interface imports no other screen or panel; what they share lives in components/ (ADR-0018).',
   };
 }
 
@@ -166,15 +168,17 @@ export default defineConfig(
       'no-restricted-imports': ['error', { patterns: [otherProcesses('main', 'preload', 'sandbox'), electronAndNode] }],
     },
   },
-  ...rendererScreens.map((screen) => ({
-    files: [`apps/desktop/src/renderer/screens/${screen}/**`],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        { patterns: [otherProcesses('main', 'preload', 'sandbox'), electronAndNode, otherScreens(screen)] },
-      ],
-    },
-  })),
+  ...Object.entries(rendererViews).flatMap(([folder, views]) =>
+    views.map((view) => ({
+      files: [`apps/desktop/src/renderer/${folder}/${view}/**`],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          { patterns: [otherProcesses('main', 'preload', 'sandbox'), electronAndNode, otherViews(view)] },
+        ],
+      },
+    }))
+  ),
   {
     files: ['apps/desktop/src/sandbox/**'],
     rules: {

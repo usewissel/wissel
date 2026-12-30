@@ -20,10 +20,3 @@
 .more {
   align-self: center;
 }
-
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--uu-space-s);
-}

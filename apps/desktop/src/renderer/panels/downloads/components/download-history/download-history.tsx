@@ -1,9 +1,8 @@
-import { useId, useState } from 'react';
-import { Button, Heading, Text } from '@urapps/ui';
+import { useState } from 'react';
+import { Button, Text } from '@urapps/ui';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
-import type { CallResult } from '../../../../../shared/ipc/contract';
 import { DOWNLOADS_PAGE } from '../../../../../shared/ipc/downloads';
 import type { HistoryItem } from '../../../../../shared/ipc/downloads';
 import { downloadThumbnailUrl } from '../../../../../shared/ipc/media';
@@ -37,66 +36,25 @@ const NO_SPACE = 'ENOSPC';
 /**
  * The history of downloads, the last to end first, a page at a time: how each item ended, with the saved file of one
  * that finished to show in Finder, and the others to retry while their plugin may run. Tells that nothing has been
- * downloaded while the history and the queue are both empty, and why the history could not be had, above what is
- * shown of it.
+ * downloaded while the history is empty, and why the history could not be had, above what is shown of it.
  */
 export function DownloadHistory() {
   const { t } = useTranslation();
-  const headingId = useId();
-  const { count, retryable, changes } = useHostStore((state) => state.history);
+  const { count, changes } = useHostStore((state) => state.history);
   const plugins = useHostStore((state) => state.plugins);
-  const queued = useHostStore((state) => state.queue.count);
   const [pages, setPages] = useState(1);
-  const [retried, setRetried] = useState<CallResult<'downloads:retry-all'> | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
   const shown = Math.min(count, pages * DOWNLOADS_PAGE);
   const { rows, error } = useListPages(askHistoryPage, changes, 0, shown);
 
-  async function retryAll() {
-    setRetried(null);
-    setFailure(null);
-
-    try {
-      setRetried(await client.invoke('downloads:retry-all', undefined));
-    } catch (cause) {
-      setFailure(failureMessage(cause));
-    }
-  }
-
   if (count === 0) {
-    return queued === 0 ? <Text color="secondary">{t('downloads.empty')}</Text> : null;
+    return <Text color="secondary">{t('downloads.empty')}</Text>;
   }
 
   return (
-    <section className={classes.history} aria-labelledby={headingId}>
-      <header className={classes.header}>
-        <Heading id={headingId} tag="h2" size="xs">
-          {t('downloads.history.label')}
-        </Heading>
-        {retryable > 0 && (
-          <Button
-            size="s"
-            variant="outlined"
-            color="secondary"
-            aria-label={t('downloads.history.retryAllLabel', { count: retryable })}
-            onClick={() => void retryAll()}>
-            {t('downloads.history.retryAll', { count: retryable })}
-          </Button>
-        )}
-      </header>
-      {retried !== null && (
-        <Text size="s" color={retried.left > 0 ? 'warning' : 'secondary'}>
-          {retried.left > 0 ? t('downloads.history.retriedLeft', retried) : t('downloads.history.retried', retried)}
-        </Text>
-      )}
+    <section className={classes.history} aria-label={t('downloads.history.label')}>
       {error !== null && (
         <Text size="s" color="danger">
           {t('downloads.failed', { message: error })}
-        </Text>
-      )}
-      {failure !== null && (
-        <Text size="s" color="danger">
-          {t('downloads.failed', { message: failure })}
         </Text>
       )}
       <ul className={classes.items}>

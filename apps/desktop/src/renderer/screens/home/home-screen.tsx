@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Text } from '@urapps/ui';
 import { useTranslation } from 'react-i18next';
 
@@ -11,18 +11,12 @@ import { useLinkDrop } from './use-link-drop';
 import { usePluginMatches } from './use-plugin-matches';
 import classes from './home-screen.module.css';
 
-export interface HomeScreenProps {
-  /** Called when a link is dropped on the window, which the home screen takes into its field, to show the screen. */
-  onLinkDropped: () => void;
-}
-
-export function HomeScreen({ onLinkDropped }: HomeScreenProps) {
+export function HomeScreen() {
   const { t } = useTranslation();
   const app = useHostStore((state) => state.app);
   const [outcome, setOutcome] = useState<ShownOutcome | null>(null);
   const [settingsOf, setSettingsOf] = useState<string | null>(null);
   const [text, setText] = useState('');
-  const [drops, setDrops] = useState(0);
   const fieldRef = useRef<HTMLInputElement>(null);
   const link = parseLink(text);
   const url = link.kind === 'link' ? link.url : null;
@@ -35,16 +29,8 @@ export function HomeScreen({ onLinkDropped }: HomeScreenProps) {
 
   useLinkDrop((dropped) => {
     enter(dropped);
-    onLinkDropped();
-    setDrops((count) => count + 1);
+    fieldRef.current?.focus();
   });
-
-  // The field takes the focus once the drop is rendered: the screen may have been hidden when the link was dropped.
-  useEffect(() => {
-    if (drops > 0) {
-      fieldRef.current?.focus();
-    }
-  }, [drops]);
 
   return (
     <main className={classes.screen}>

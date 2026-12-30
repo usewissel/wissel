@@ -21,11 +21,10 @@ const askQueuePage = (page: number) => client.invoke('downloads:queue', { page }
 /**
  * The items of the download queue, in the order they were queued, a page at a time: those downloading with how far
  * they have got, the others waiting for their turn, each of which can be cancelled, and all of which can be cancelled
- * at once once the user confirms it. Nothing while the queue is empty.
+ * at once once the user confirms it. Tells that the queue is empty while it is.
  */
 export function DownloadQueue() {
   const { t } = useTranslation();
-  const headingId = useId();
   const { count, changes } = useHostStore((state) => state.queue);
   const transfers = useHostStore((state) => state.transfers);
   const plugins = useHostStore((state) => state.plugins);
@@ -46,15 +45,12 @@ export function DownloadQueue() {
   }
 
   if (count === 0) {
-    return null;
+    return <Text color="secondary">{t('downloads.queue.empty')}</Text>;
   }
 
   return (
-    <section className={classes.queue} aria-labelledby={headingId}>
+    <section className={classes.queue} aria-label={t('downloads.queue.label')}>
       <header className={classes.header}>
-        <Heading id={headingId} tag="h2" size="xs">
-          {t('downloads.queue.label')}
-        </Heading>
         <Button size="s" variant="ghost" color="secondary" onClick={() => setConfirming(true)}>
           {t('downloads.queue.cancelAll')}
         </Button>

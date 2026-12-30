@@ -38,6 +38,7 @@ describe('mirrorPickers', () => {
         queue: { count: 0, changes: 0 },
         transfers: [],
         history: { count: 0, retryable: 0, changes: 0 },
+        downloadsPanel: { open: false, height: null },
       },
       (change) => changes.push(change)
     );

@@ -9,7 +9,3 @@
   min-height: 0;
   overflow: auto;
 }
-
-.screen[hidden] {
-  display: none;
-}

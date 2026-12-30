@@ -1,6 +1,7 @@
 import type { IpcMain, WebFrameMain } from 'electron';
 
 import { DOWNLOADS_PAGE } from '../../shared/ipc/downloads';
+import type { DownloadsPanelChange } from '../../shared/ipc/downloads';
 import type { Downloads, DownloadsPart } from '../downloads';
 
 import { handleCall } from './calls';
@@ -55,20 +56,40 @@ export function mirrorDownloads(
   });
 }
 
+/** Changes the downloads panel that the slice `downloadsPanel` of `mirror` keeps as `change` says, keeping the rest. */
+export function changeDownloadsPanel(mirror: Mirror, { open, height }: DownloadsPanelChange): void {
+  const panel = mirror.snapshot().downloadsPanel.value;
+
+  mirror.set('downloadsPanel', { open: open ?? panel.open, height: height ?? panel.height });
+}
+
+/**
+ * Handles the interface's call that opens, closes or resizes the downloads panel the slice `downloadsPanel` of `mirror`
+ * keeps, accepting it from the frames `isHostFrame` accepts.
+ */
+export function handleDownloadsPanelCalls(
+  ipcMain: Pick<IpcMain, 'handle'>,
+  isHostFrame: (frame: WebFrameMain | null) => boolean,
+  mirror: Mirror
+): void {
+  handleCall(ipcMain, 'downloads:panel', isHostFrame, (change) => changeDownloadsPanel(mirror, change));
+}
+
 /** What the notification of an emptied queue needs of the system and of the host window. */
 export interface EmptiedNotice {
   /** Whether the host window is open and has the focus. */
   focused: () => boolean;
   /** Shows the system's notification of `title` and `body`, which calls `onClick` once clicked. */
   show: (title: string, body: string, onClick: () => void) => void;
-  /** Brings the host window to the front, opening it if it is closed. */
+  /** Brings the host window to the front, opening it if it is closed, with the downloads panel open. */
   open: () => void;
 }
 
 /**
  * Tells the user in a notification of the system, once the queue of `downloads` is empty while the host window does not
  * have the focus, how many of the items that ended since it was last empty were saved and how many not; a click on it
- * brings the window to the front. Nothing when none was saved or failed, as when every item was cancelled.
+ * brings the window to the front with the downloads panel open. Nothing when none was saved or failed, as when every
+ * item was cancelled.
  */
 export function notifyWhenEmptied(downloads: Pick<Downloads, 'onEmptied'>, notice: EmptiedNotice): void {
   downloads.onEmptied(({ finished, failed }) => {
