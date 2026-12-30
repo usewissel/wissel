@@ -66,6 +66,7 @@ export function createContext(
         await call('downloads.enqueue', downloadRequest);
       },
       downloaded: (keys) => call('downloads.downloaded', keys),
+      states: (keys) => call('downloads.states', keys),
     },
 
     files: {

@@ -2,7 +2,7 @@ import { link, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { createHostError, isHostError } from '@wissel/sdk';
-import type { ContainerExtension, DownloadRequest, DownloadTags, Stream } from '@wissel/sdk';
+import type { ContainerExtension, DownloadRequest, DownloadTags, KeyState, Stream } from '@wissel/sdk';
 import {
   containerExtension,
   MAX_COVER_BYTES,
@@ -26,6 +26,7 @@ import {
   historyPage,
   insertItem,
   itemsToRetry,
+  keyStates,
   requeueItems,
   setThumbnail,
   stopUnfinished,
@@ -149,6 +150,12 @@ export interface Downloads {
   enqueue(plugin: string, request: DownloadRequest): void;
   /** Those of `keys` that name an item of the plugin `plugin` that finished, in their order. */
   downloaded(plugin: string, keys: readonly string[]): string[];
+  /**
+   * What the host knows of each of `keys`, item keys of the plugin `plugin`, in their order (`ctx.downloads.states`):
+   * whether an item under it is in the queue, waiting or downloading, whether one finished, and how the last to end
+   * ended.
+   */
+  states(plugin: string, keys: readonly string[]): KeyState[];
   /** Writes a text file of the plugin `plugin` in its download folder (`ctx.files.write`). */
   write(plugin: string, path: string, content: string, signal: AbortSignal): Promise<void>;
   /** At most `limit` items of the queue, in the order they were queued, from the `offset`-th on. */
@@ -1000,6 +1007,7 @@ export function createDownloads({
       pump();
     },
     downloaded: (plugin, keys) => downloadedKeys(database, plugin, keys),
+    states: (plugin, keys) => keyStates(database, plugin, keys),
     write: (plugin, path, content, signal) => folders.write(plugin, path, content, signal),
     queue: (offset, limit) =>
       entries.slice(offset, offset + limit).map(({ id, plugin, title, path, thumbnail, transfer }) => ({

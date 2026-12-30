@@ -4,6 +4,7 @@ import { createHostError } from '../plugin/host-error.js';
 import { definePlugin } from '../plugin/plugin.js';
 import { safeFileName } from '../rules/paths.js';
 import { MAX_QUEUED_DOWNLOADS } from '../schemas/context/downloads.js';
+import type { KeyState } from '../schemas/context/downloads.js';
 import { MAX_HTTP_BODY_BYTES } from '../schemas/context/http.js';
 import { MAX_STORAGE_KEYS, MAX_STORAGE_VALUE_BYTES } from '../schemas/context/storage.js';
 import type { JsonValue } from '../schemas/context/storage.js';
@@ -327,6 +328,44 @@ describe('createTestContext', () => {
     const test = createTestContext({ downloaded: ['a', 'c'] });
 
     await expect(test.ctx.downloads.downloaded(['a', 'b', 'c'])).resolves.toEqual(['a', 'c']);
+  });
+
+  it('tells what the host knows of each key asked about, a key the plugin queued in the test as queued', async () => {
+    const test = createTestContext({
+      downloaded: ['a'],
+      states: [
+        { key: 'b', queued: false, downloaded: false, ended: 'failed' },
+        { key: 'c', queued: true, downloaded: true, ended: 'finished' },
+      ],
+    });
+
+    await test.ctx.downloads.enqueue({ streams: [{ url: 'https://a.org/b.mp3' }], path: 'b.mp3', key: 'b' });
+
+    await expect(test.ctx.downloads.states(['a', 'b', 'c', 'x', 'a'])).resolves.toEqual([
+      { key: 'a', queued: false, downloaded: true, ended: 'finished' },
+      { key: 'b', queued: true, downloaded: false, ended: 'failed' },
+      { key: 'c', queued: true, downloaded: true, ended: 'finished' },
+      { key: 'x', queued: false, downloaded: false },
+      { key: 'a', queued: false, downloaded: true, ended: 'finished' },
+    ]);
+    await expect(test.ctx.downloads.downloaded(['a', 'b', 'c'])).resolves.toEqual(['a', 'c']);
+  });
+
+  it('refuses to tell of more than 1000 keys at once, as invalid', async () => {
+    const keys = Array.from({ length: 1001 }, (_, index) => `key-${index}`);
+
+    await expect(createTestContext().ctx.downloads.states(keys)).rejects.toMatchObject({
+      name: 'HostError',
+      code: 'invalid',
+    });
+  });
+
+  it.each<KeyState>([
+    { key: 'a', queued: false, downloaded: true },
+    { key: 'a', queued: false, downloaded: false, ended: 'finished' },
+    { key: '', queued: false, downloaded: false },
+  ])('is not made with a state of a key the host would not give: %j', (state) => {
+    expect(() => createTestContext({ states: [state] })).toThrow(/state of .*the host would not give/);
   });
 
   it('aborts the signal when the test cancels the call', () => {

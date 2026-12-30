@@ -9,8 +9,8 @@ import { sitesAllow } from '../rules/sites.js';
 import { translationProblems } from '../rules/texts.js';
 import { parseContextCall } from '../schemas/context/calls.js';
 import type { ContextCallArgs, ContextCallName } from '../schemas/context/calls.js';
-import { MAX_QUEUED_DOWNLOADS } from '../schemas/context/downloads.js';
-import type { DownloadRequest } from '../schemas/context/downloads.js';
+import { keyStateSchema, MAX_QUEUED_DOWNLOADS } from '../schemas/context/downloads.js';
+import type { DownloadRequest, KeyState } from '../schemas/context/downloads.js';
 import { httpResponseSchema, MAX_HTTP_BODY_BYTES } from '../schemas/context/http.js';
 import type { HttpRequest } from '../schemas/context/http.js';
 import type { Progress } from '../schemas/context/progress.js';
@@ -84,8 +84,15 @@ export interface TestContextOptions<S> {
    */
   signIn?: (page: string) => void | Promise<void>;
 
-  /** The item keys the history holds as downloaded. */
+  /** The item keys the history holds as downloaded: each as a key whose last item finished, unless `states` tells it. */
   downloaded?: readonly string[];
+
+  /**
+   * What the host knows of item keys when the call starts, as `ctx.downloads.states` tells it, each a state the host
+   * could give; otherwise the context is not made. A key it gives as downloaded is downloaded for
+   * `ctx.downloads.downloaded` too. A key the plugin queues in the test is in the queue from then on.
+   */
+  states?: readonly KeyState[];
 }
 
 /** A context for a plugin's tests, and what the plugin did with it. */
@@ -141,7 +148,8 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
 
   const controller = new AbortController();
   const { signal } = controller;
-  const downloaded = new Set(options.downloaded);
+  const known = startingStates(options.downloaded, options.states);
+  const queuedKeys = new Set<string>();
 
   const test: TestContext<S> = {
     requests: [],
@@ -220,10 +228,25 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
             }
 
             test.downloads.push(parsed);
+
+            if (parsed.key !== undefined) {
+              queuedKeys.add(parsed.key);
+            }
           }),
 
         downloaded: (keys) =>
-          asHostCall(signal, () => parse('downloads.downloaded', keys).filter((key) => downloaded.has(key))),
+          asHostCall(signal, () =>
+            parse('downloads.downloaded', keys).filter((key) => known.get(key)?.downloaded === true)
+          ),
+
+        states: (keys) =>
+          asHostCall(signal, () =>
+            parse('downloads.states', keys).map((key) => {
+              const state = known.get(key) ?? { key, queued: false, downloaded: false };
+
+              return { ...state, queued: state.queued || queuedKeys.has(key) };
+            })
+          ),
       },
 
       files: {
@@ -340,6 +363,38 @@ function parse<Name extends ContextCallName>(name: Name, args: unknown): Context
   }
 
   return parsed.call.args as ContextCallArgs<Name>;
+}
+
+/**
+ * What the host knows of item keys when a test starts, by key: the keys of `downloaded` as keys whose last item
+ * finished, then `states` over them, each parsed as the host's answer. Throws for a state the host could not give.
+ */
+function startingStates(downloaded: readonly string[] = [], states: readonly KeyState[] = []): Map<string, KeyState> {
+  const known = new Map<string, KeyState>();
+
+  for (const key of downloaded) {
+    known.set(key, { key, queued: false, downloaded: true, ended: 'finished' });
+  }
+
+  for (const state of states) {
+    const parsed = keyStateSchema.safeParse(state);
+
+    if (!parsed.success) {
+      throw new Error(`The test starts with a state of a key the host would not give: ${parsed.error.message}`);
+    }
+
+    const { key, downloaded: finishedOnce, ended } = parsed.data;
+
+    if ((finishedOnce && ended === undefined) || (ended === 'finished' && !finishedOnce)) {
+      throw new Error(
+        `The test starts with a state of the key ${key} the host would not give: a key downloaded has an item that ended, and one whose last item finished is downloaded`
+      );
+    }
+
+    known.set(key, parsed.data);
+  }
+
+  return known;
 }
 
 /**

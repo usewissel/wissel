@@ -115,6 +115,7 @@ if (!app.requestSingleInstanceLock()) {
             Promise.resolve().then(() => downloads.enqueue(plugin, request)),
           'downloads.downloaded': (keys, { plugin }) =>
             Promise.resolve().then(() => downloads.downloaded(plugin, keys)),
+          'downloads.states': (keys, { plugin }) => Promise.resolve().then(() => downloads.states(plugin, keys)),
           'files.write': ({ path, content }, { plugin, signal }) => downloads.write(plugin, path, content, signal),
           'storage.get': (key, { plugin }) => Promise.resolve().then(() => pluginStorage.get(plugin, key)),
           'storage.set': ({ key, value }, { plugin }) =>

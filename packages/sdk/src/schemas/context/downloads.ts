@@ -13,8 +13,23 @@ export const MAX_QUEUED_DOWNLOADS = 10_000;
 /** The plugin's own identifier for what it downloads, such as the id the source gives it. */
 export const itemKeySchema = z.string().min(1).max(200);
 
-/** The item keys a plugin asks the history about at once (`ctx.downloads.downloaded`): at most 1000. */
+/** The item keys a plugin asks the history about at once (`ctx.downloads.downloaded`, `states`): at most 1000. */
 export const itemKeysSchema = z.array(itemKeySchema).max(1000);
+
+/**
+ * What the host knows of an item key of a plugin (`ctx.downloads.states`): whether an item of the plugin under the key
+ * is in the queue now, waiting or downloading; whether one ever finished; and how the last of them to end ended, if
+ * one has: finished, failed, cancelled by the user, or stopped.
+ */
+export const keyStateSchema = z.strictObject({
+  key: itemKeySchema,
+  queued: z.boolean(),
+  downloaded: z.boolean(),
+  ended: z.enum(['finished', 'failed', 'cancelled', 'stopped']).optional(),
+});
+
+/** What the host knows of each item key a plugin asks about at once, in the order it asked. */
+export const keyStatesSchema = z.array(keyStateSchema).max(1000);
 
 /**
  * The extensions of the containers the host writes a download in with ffmpeg, its streams copied as they are, with
@@ -151,5 +166,7 @@ export type Stream = z.infer<typeof streamSchema>;
 export type DownloadRequest = z.infer<typeof downloadRequestSchema>;
 
 export type DownloadTags = z.infer<typeof downloadTagsSchema>;
+
+export type KeyState = z.infer<typeof keyStateSchema>;
 
 export type ContainerExtension = (typeof CONTAINER_EXTENSIONS)[number];
