@@ -139,6 +139,67 @@ describe('Internet Archive', () => {
     ]);
   });
 
+  it("writes into each MP3 of an album the tags the metadata tell of it, and the item's own image as its cover", async () => {
+    const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), { choose: () => 'vbr-mp3' });
+
+    expect(test.downloads[2]).toEqual({
+      streams: [{ url: `https://archive.org/download/${ALBUM}/ravenphilosophy_02_poe.mp3` }],
+      path: 'The Raven and The Philosophy Of Composition/ravenphilosophy_02_poe.mp3',
+      key: `${ALBUM}/ravenphilosophy_02_poe.mp3`,
+      title: '02 - The Raven',
+      thumbnail: `https://archive.org/services/img/${ALBUM}`,
+      tags: {
+        title: '02 - The Raven',
+        artist: 'Edgar Allan Poe',
+        album: 'The Raven and The Philosophy Of Composition',
+        albumArtist: 'Edgar Allan Poe',
+        track: { number: 3 },
+        date: '2017-11-10',
+        genre: 'speech',
+      },
+      cover: `https://archive.org/download/${ALBUM}/ravenphilosophy_1711.jpg`,
+    });
+    expect(test.downloads.map(({ tags }) => tags?.track)).toEqual([{ number: 1 }, { number: 2 }, { number: 3 }]);
+  });
+
+  it('writes no tags and no cover into a file of another format', async () => {
+    const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {
+      choose: () => 'ogg-vorbis',
+    });
+
+    expect(test.downloads).toHaveLength(3);
+
+    for (const download of test.downloads) {
+      expect(download).not.toHaveProperty('tags');
+      expect(download).not.toHaveProperty('cover');
+    }
+  });
+
+  it('writes the tags with no cover when the item has no image its uploader gave', async () => {
+    const body = changed(ALBUM, (item) => ({
+      ...item,
+      files: (item.files as { format: string }[]).filter(({ format }) => format !== 'JPEG'),
+    }));
+    const test = await handled(`https://archive.org/details/${ALBUM}`, body, { choose: () => 'vbr-mp3' });
+
+    expect(test.downloads[0]).toHaveProperty('tags');
+    expect(test.downloads[0]).not.toHaveProperty('cover');
+  });
+
+  it('writes no tags and no cover as the settings say', async () => {
+    const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {
+      choose: () => 'vbr-mp3',
+      settings: { tags: false },
+    });
+
+    expect(test.downloads).toHaveLength(3);
+
+    for (const download of test.downloads) {
+      expect(download).not.toHaveProperty('tags');
+      expect(download).not.toHaveProperty('cover');
+    }
+  });
+
   it('tells which files of a format were downloaded before, and queues only the others', async () => {
     const downloaded = [`${ALBUM}/ravenphilosophy_00_poe.mp3`, `${ALBUM}/ravenphilosophy_01_poe.mp3`];
     const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {

@@ -10,6 +10,18 @@ export interface ItemFile {
   size: number;
   /** Its title, as of a track, if the metadata gives one. */
   title?: string;
+  /** Its artist, as of a track, if the metadata gives one. */
+  artist?: string;
+  /** Who made it, if the metadata tell. */
+  creator?: string;
+  /** The album it is a track of, if the metadata give one. */
+  album?: string;
+  /** Its number as a track, such as `3` or `3/12`, if the metadata give one. */
+  track?: string;
+  /** The number of the disc it is on, such as `1` or `1/2`, if the metadata give one. */
+  disc?: string;
+  /** Its genre, if the metadata give one. */
+  genre?: string;
 }
 
 /** An item of the Internet Archive, from its metadata. */
@@ -18,6 +30,12 @@ export interface Item {
   title: string;
   /** Its kind, such as `movies`, `audio` or `texts`. */
   mediatype: string;
+  /** Who made it, as the metadata tell, several of them joined by `; `. */
+  creator?: string;
+  /** When it was made or published, as the metadata tell, in whatever form they give it. */
+  date?: string;
+  /** The year it was made or published, as the metadata tell. */
+  year?: string;
   /** The item's `metadata`, as the Internet Archive gives it. */
   metadata: Readonly<Record<string, unknown>>;
   /** The files of the item a user saves: not those the Internet Archive keeps for its own work, nor restricted ones. */
@@ -93,12 +111,16 @@ export function readItem(json: unknown, identifier: string): ItemRead {
     return read ? [read] : [];
   });
 
+  const creator = creatorOf(metadata.creator);
+
   return {
     kind: 'item',
     item: {
       identifier,
       title: text(metadata.title) ?? identifier,
       mediatype: text(metadata.mediatype) ?? '',
+      ...(creator !== undefined && { creator }),
+      ...texts(metadata, ['date', 'year']),
       metadata,
       files: files.filter(isSaved),
       restricted: metadata['access-restricted-item'] === 'true' || listed.some((file) => file.private === 'true'),
@@ -115,14 +137,12 @@ function itemFile(file: Readonly<Record<string, unknown>>): ItemFile | undefined
     return undefined;
   }
 
-  const title = text(file.title);
-
   return {
     name,
     format,
     original: file.source === 'original',
     size: Number(file.size) || 0,
-    ...(title !== undefined && { title }),
+    ...texts(file, ['title', 'artist', 'creator', 'album', 'track', 'disc', 'genre']),
   };
 }
 
@@ -138,6 +158,35 @@ function isSaved(file: ItemFile): boolean {
 
 function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Those of the fields `keys` of `record` that hold text, as `text` reads them. */
+function texts<K extends string>(
+  record: Readonly<Record<string, unknown>>,
+  keys: readonly K[]
+): Partial<Record<K, string>> {
+  const found: Partial<Record<K, string>> = {};
+
+  for (const key of keys) {
+    const value = text(record[key]);
+
+    if (value !== undefined) {
+      found[key] = value;
+    }
+  }
+
+  return found;
+}
+
+/** The creator of an item as its metadata give it: a text, or several, joined by `; `. */
+function creatorOf(value: unknown): string | undefined {
+  if (!Array.isArray(value)) {
+    return text(value);
+  }
+
+  const names = value.flatMap((name) => text(name) ?? []);
+
+  return names.length > 0 ? names.join('; ') : undefined;
 }
 
 /** `value` if it is a string with something in it; the metadata of an item hold values of other kinds too. */
