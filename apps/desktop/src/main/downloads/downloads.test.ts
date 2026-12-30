@@ -13,7 +13,7 @@ import type { Assembly } from '../postprocess';
 import { openDatabase } from '../storage';
 
 import { createDownloads } from './downloads';
-import type { DownloadImage, Downloads, DownloadsOptions, DownloadsPart, StreamSink } from './downloads';
+import type { DownloadImage, Downloads, DownloadsOptions, DownloadsPart, EmptiedQueue, StreamSink } from './downloads';
 import { endItems, insertItem } from './history';
 import type { Ending } from './history';
 
@@ -820,6 +820,53 @@ describe('createDownloads', () => {
 
       expect(downloads.retryable()).toBe(1);
       expect(changes).toEqual(['retryable']);
+    });
+  });
+
+  describe('once the queue is empty', () => {
+    it('tells how the items that ended since it was last empty ended, those cancelled left out', async () => {
+      const downloads = create();
+      const emptied: EmptiedQueue[] = [];
+
+      downloads.onEmptied((ended) => emptied.push(ended));
+
+      for (const name of ['a', 'b', 'c', 'd']) {
+        downloads.enqueue(PLUGIN, file(name));
+      }
+
+      downloads.cancel(4);
+      await (await callFor('https://archive.org/a')).respond();
+      await (await callFor('https://archive.org/b')).respond({ status: 500 });
+
+      expect(emptied).toEqual([]);
+
+      await (await callFor('https://archive.org/c')).respond();
+      await vi.waitFor(() => expect(emptied).toEqual([{ finished: 2, failed: 1 }]));
+
+      downloads.enqueue(PLUGIN, file('e'));
+      downloads.enqueue(PLUGIN, file('f'));
+      await vi.waitFor(() => expect(calls).toHaveLength(5));
+      changePlugins(() => sites.delete(PLUGIN));
+
+      await vi.waitFor(() =>
+        expect(emptied).toEqual([
+          { finished: 2, failed: 1 },
+          { finished: 0, failed: 2 },
+        ])
+      );
+    });
+
+    it('tells nothing as the app quits', async () => {
+      const downloads = create();
+      const emptied: EmptiedQueue[] = [];
+
+      downloads.onEmptied((ended) => emptied.push(ended));
+      downloads.enqueue(PLUGIN, file('a'));
+      await callFor('https://archive.org/a');
+      downloads.close();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(emptied).toEqual([]);
     });
   });
 

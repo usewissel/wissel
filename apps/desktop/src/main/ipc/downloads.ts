@@ -55,6 +55,37 @@ export function mirrorDownloads(
   });
 }
 
+/** What the notification of an emptied queue needs of the system and of the host window. */
+export interface EmptiedNotice {
+  /** Whether the host window is open and has the focus. */
+  focused: () => boolean;
+  /** Shows the system's notification of `title` and `body`, which calls `onClick` once clicked. */
+  show: (title: string, body: string, onClick: () => void) => void;
+  /** Brings the host window to the front, opening it if it is closed. */
+  open: () => void;
+}
+
+/**
+ * Tells the user in a notification of the system, once the queue of `downloads` is empty while the host window does not
+ * have the focus, how many of the items that ended since it was last empty were saved and how many not; a click on it
+ * brings the window to the front. Nothing when none was saved or failed, as when every item was cancelled.
+ */
+export function notifyWhenEmptied(downloads: Pick<Downloads, 'onEmptied'>, notice: EmptiedNotice): void {
+  downloads.onEmptied(({ finished, failed }) => {
+    if (finished + failed === 0 || notice.focused()) {
+      return;
+    }
+
+    const saved = `Saved: ${finished.toLocaleString('en-US')}.`;
+
+    notice.show(
+      'Downloads are over',
+      failed > 0 ? `${saved} Not saved: ${failed.toLocaleString('en-US')}.` : saved,
+      () => notice.open()
+    );
+  });
+}
+
 /**
  * Handles the interface's calls about downloads with `downloads`, accepting them from the frames `isHostFrame` accepts.
  * A saved file is shown with `reveal`, which tells whether the file was still there; an item that did not finish has

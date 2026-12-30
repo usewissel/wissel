@@ -52,6 +52,11 @@ export function isHostFrame(frame: WebFrameMain | null): boolean {
   return isInterfaceFrame(frame, currentWindow?.webContents, pageUrl);
 }
 
+/** Whether the host window is open and has the focus. */
+export function hostWindowFocused(): boolean {
+  return currentWindow?.isFocused() ?? false;
+}
+
 /** The web contents of the host window, while it is open. */
 export function hostWebContents(): WebContents | undefined {
   return currentWindow?.webContents;

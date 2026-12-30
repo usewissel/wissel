@@ -5,6 +5,7 @@ export type {
   Downloads,
   DownloadsOptions,
   DownloadsPart,
+  EmptiedQueue,
   HistoryItem,
   QueuedItem,
   RetriedItems,

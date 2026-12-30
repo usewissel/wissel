@@ -2,9 +2,9 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { StateChange } from '../../shared/ipc/contract';
-import type { DownloadsPart, HistoryItem, QueuedItem, Transfer } from '../downloads';
+import type { DownloadsPart, EmptiedQueue, HistoryItem, QueuedItem, Transfer } from '../downloads';
 
-import { handleDownloadCalls, mirrorDownloads } from './downloads';
+import { handleDownloadCalls, mirrorDownloads, notifyWhenEmptied } from './downloads';
 import { createMirror } from './mirror';
 
 const app = { name: 'Wissel', version: '0.1.0' };
@@ -133,6 +133,56 @@ describe('mirrorDownloads', () => {
     vi.advanceTimersByTime(100);
 
     expect(changes).toEqual([{ slice: 'queue', revision: 1, value: { count: 1000, changes: 1 } }]);
+  });
+});
+
+describe('notifyWhenEmptied', () => {
+  /**
+   * The notification of an emptied queue, with the host window focused or not, and the queue emptying as the test says.
+   */
+  function notifying(focused: boolean) {
+    let empty: (emptied: EmptiedQueue) => void = () => undefined;
+    const notice = { focused: () => focused, show: vi.fn(), open: vi.fn() };
+
+    notifyWhenEmptied(
+      {
+        onEmptied(listener) {
+          empty = listener;
+
+          return () => undefined;
+        },
+      },
+      notice
+    );
+
+    return { notice, empty: (emptied: EmptiedQueue) => empty(emptied) };
+  }
+
+  it('tells how many items were saved and how many not, and brings the window to the front once clicked', () => {
+    const { notice, empty } = notifying(false);
+
+    empty({ finished: 1998, failed: 2 });
+    empty({ finished: 3, failed: 0 });
+
+    expect(notice.show.mock.calls.map(([title, body]) => [title, body])).toEqual([
+      ['Downloads are over', 'Saved: 1,998. Not saved: 2.'],
+      ['Downloads are over', 'Saved: 3.'],
+    ]);
+
+    notice.show.mock.calls[0][2]();
+
+    expect(notice.open).toHaveBeenCalledOnce();
+  });
+
+  it('tells nothing while the window has the focus, or when no item was saved or failed', () => {
+    const focused = notifying(true);
+    const cancelled = notifying(false);
+
+    focused.empty({ finished: 5, failed: 1 });
+    cancelled.empty({ finished: 0, failed: 0 });
+
+    expect(focused.notice.show).not.toHaveBeenCalled();
+    expect(cancelled.notice.show).not.toHaveBeenCalled();
   });
 });
 

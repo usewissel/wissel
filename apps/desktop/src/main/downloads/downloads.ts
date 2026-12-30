@@ -108,6 +108,15 @@ export interface RetriedItems {
 }
 
 /**
+ * How the items that ended since the queue was last empty ended: how many finished, and how many failed or stopped;
+ * those cancelled are not counted.
+ */
+export interface EmptiedQueue {
+  finished: number;
+  failed: number;
+}
+
+/**
  * What changed: the items of the queue, the progress of those downloading, the history, or which items of the history
  * may be retried, as plugins come to run or no longer may.
  */
@@ -138,6 +147,11 @@ export interface Downloads {
    * ms, until the returned function is called.
    */
   onChange(listener: (part: DownloadsPart) => void): () => void;
+  /**
+   * Calls `listener` with how the items that ended since the queue was last empty ended, whenever an item ending leaves
+   * the queue empty, until the returned function is called.
+   */
+  onEmptied(listener: (emptied: EmptiedQueue) => void): () => void;
   /** Cancels the item `id` of the queue; an item no longer in the queue is let be. */
   cancel(id: number): void;
   /** Cancels every item of the queue: those waiting at once, in one change, those downloading as their downloads stop. */
@@ -258,6 +272,9 @@ export function createDownloads({
   /** The entries downloading, in the order they started, which is the order they were queued. */
   const running = new Set<Entry>();
   const listeners = new Set<(part: DownloadsPart) => void>();
+  const emptiedListeners = new Set<(emptied: EmptiedQueue) => void>();
+  /** How the items that ended since the queue was last empty ended. */
+  let since: EmptiedQueue = { finished: 0, failed: 0 };
   const wantedThumbnails: WantedThumbnail[] = [];
   const thumbnailFetches = new AbortController();
   let fetchingThumbnails = 0;
@@ -334,6 +351,29 @@ export function createDownloads({
     }
   }
 
+  /** Counts `count` items more that ended as `ending`, and tells the listeners once that leaves the queue empty. */
+  function counted(ending: Ending, count: number): void {
+    if (ending.kind === 'finished') {
+      since.finished += count;
+    }
+
+    if (ending.kind === 'failed' || ending.kind === 'stopped') {
+      since.failed += count;
+    }
+
+    if (entries.length > 0) {
+      return;
+    }
+
+    const emptied = since;
+
+    since = { finished: 0, failed: 0 };
+
+    for (const listener of emptiedListeners) {
+      listener(emptied);
+    }
+  }
+
   function progressed(): void {
     progressTimer ??= setTimeout(() => {
       progressTimer = undefined;
@@ -353,6 +393,8 @@ export function createDownloads({
     if (entry.transfer) {
       notify('transfers');
     }
+
+    counted(ending, 1);
   }
 
   /**
@@ -386,6 +428,7 @@ export function createDownloads({
     historyCount += waiting.length;
     notify('queue');
     notify('history');
+    counted(ending, waiting.length);
   }
 
   /** Ends `entry` as `ending` tells: at once while it waits for its turn, once its download stops while it runs. */
@@ -770,6 +813,13 @@ export function createDownloads({
 
       return () => {
         listeners.delete(listener);
+      };
+    },
+    onEmptied(listener) {
+      emptiedListeners.add(listener);
+
+      return () => {
+        emptiedListeners.delete(listener);
       };
     },
     cancel(id) {

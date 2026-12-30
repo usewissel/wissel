@@ -1,5 +1,5 @@
 import { basename, join } from 'node:path';
-import { app, dialog, Menu, protocol } from 'electron';
+import { app, dialog, Menu, powerMonitor, protocol } from 'electron';
 
 import { createDownloads, markQuarantined } from './downloads';
 import { registerIpc } from './ipc';
@@ -14,7 +14,9 @@ import { createSignIn, createSignInWindowOpener } from './signin';
 import { openDatabase } from './storage';
 import {
   appMenuTemplate,
+  askToQuit,
   createHostWindow,
+  guardQuit,
   guardWebContents,
   hostScheme,
   requestAttention,
@@ -72,6 +74,16 @@ if (!app.requestSingleInstanceLock()) {
         downloads.close();
         plugins.close();
         database.close();
+      });
+      guardQuit({
+        app,
+        powerMonitor,
+        unfinished: () => {
+          const downloading = downloads.transfers().length;
+
+          return { downloading, waiting: downloads.counts().queue - downloading };
+        },
+        ask: askToQuit,
       });
 
       const picker = createPicker({
