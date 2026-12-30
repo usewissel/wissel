@@ -71,11 +71,11 @@ describe('assemblyArguments', () => {
       '-i',
       'file:/p/1',
       '-map',
-      '0:v?',
+      '0:V?',
       '-map',
       '0:a?',
       '-map',
-      '1:v?',
+      '1:V?',
       '-map',
       '1:a?',
       '-c',
@@ -84,6 +84,17 @@ describe('assemblyArguments', () => {
       'matroska',
       '-y',
       'file:/p/result',
+    ]);
+  });
+
+  it('takes no picture an input carries, such as a cover, which ffmpeg cannot write without knowing its size', () => {
+    const maps = (args: string[]) => args.filter((_, index) => args[index - 1] === '-map');
+
+    expect(maps(assemblyArguments({ inputs: ['/p/0', '/p/1'], output: '/p/result', container: '.mp4' }))).toEqual([
+      '0:V?',
+      '0:a?',
+      '1:V?',
+      '1:a?',
     ]);
   });
 

@@ -19,7 +19,10 @@ const MUXERS: Record<ContainerExtension, string> = {
 
 /** Files on the disk put together in one, as they are, with nothing re-encoded. */
 export interface Assembly {
-  /** The absolute paths of the files to put together, in order: the video and the audio of each are taken. */
+  /**
+   * The absolute paths of the files to put together, in order: the video and the audio of each are taken, and none of
+   * the pictures they carry, such as a cover.
+   */
   inputs: readonly string[];
   /** The absolute path of the file to write, in place of whatever is there. */
   output: string;
@@ -130,7 +133,8 @@ export function createPostprocess({ ffmpeg }: PostprocessOptions): Postprocess {
 
 /**
  * The arguments that have ffmpeg put the files of `assembly` together: each input read as a file alone, its video and
- * audio taken, every stream copied as it is into the container's muxer, the progress written to the standard output.
+ * audio taken but not its pictures, every stream copied as it is into the container's muxer, the progress written to
+ * the standard output.
  */
 export function assemblyArguments({ inputs, output, container }: Assembly): string[] {
   return [
@@ -142,7 +146,7 @@ export function assemblyArguments({ inputs, output, container }: Assembly): stri
     '-progress',
     'pipe:1',
     ...inputs.flatMap((input) => ['-protocol_whitelist', 'file', '-i', `file:${input}`]),
-    ...inputs.flatMap((_, index) => ['-map', `${index}:v?`, '-map', `${index}:a?`]),
+    ...inputs.flatMap((_, index) => ['-map', `${index}:V?`, '-map', `${index}:a?`]),
     '-c',
     'copy',
     '-f',
