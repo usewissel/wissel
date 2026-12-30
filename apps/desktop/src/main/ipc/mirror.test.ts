@@ -20,6 +20,7 @@ function setUp() {
       queue: { count: 0, changes: 0 },
       transfers: [],
       history: { count: 0, retryable: 0, changes: 0 },
+      downloadsPanel: { open: false, height: null },
     },
     (change) => changes.push(change)
   );
@@ -41,6 +42,7 @@ describe('createMirror', () => {
       queue: { revision: 0, value: { count: 0, changes: 0 } },
       transfers: { revision: 0, value: [] },
       history: { revision: 0, value: { count: 0, retryable: 0, changes: 0 } },
+      downloadsPanel: { revision: 0, value: { open: false, height: null } },
     });
     expect(changes).toEqual([]);
   });
@@ -61,6 +63,7 @@ describe('createMirror', () => {
       queue: { revision: 0, value: { count: 0, changes: 0 } },
       transfers: { revision: 0, value: [] },
       history: { revision: 0, value: { count: 0, retryable: 0, changes: 0 } },
+      downloadsPanel: { revision: 0, value: { open: false, height: null } },
     });
   });
 
@@ -89,6 +92,7 @@ describe('createMirror', () => {
       queue: { revision: 0, value: { count: 0, changes: 0 } },
       transfers: { revision: 0, value: [] },
       history: { revision: 0, value: { count: 0, retryable: 0, changes: 0 } },
+      downloadsPanel: { revision: 0, value: { open: false, height: null } },
     });
   });
 });

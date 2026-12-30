@@ -3,15 +3,16 @@ import { Button, Heading, Modal, Text } from '@urapps/ui';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
-import { DOWNLOADS_PAGE } from '../../../../../shared/ipc/downloads';
 import type { QueuedItem, Transfer } from '../../../../../shared/ipc/downloads';
 import { downloadThumbnailUrl } from '../../../../../shared/ipc/media';
 import { formatSize } from '../../../../components';
 import { client, failureMessage } from '../../../../ipc/client';
 import { useHostStore } from '../../../../state/store';
-import { itemTitle, pluginName } from '../../items';
+import { itemTitle, pluginName, withNotice } from '../../items';
 import { useListPages } from '../../use-list-pages';
-import { DownloadRow } from '../download-row';
+import { useVisibleRange } from '../../use-visible-range';
+import { DOWNLOAD_ROW_HEIGHT, DownloadRow } from '../download-row';
+import { VirtualList } from '../virtual-list';
 
 import classes from './download-queue.module.css';
 
@@ -19,21 +20,20 @@ import classes from './download-queue.module.css';
 const askQueuePage = (page: number) => client.invoke('downloads:queue', { page });
 
 /**
- * The items of the download queue, in the order they were queued, a page at a time: those downloading with how far
- * they have got, the others waiting for their turn, each of which can be cancelled, and all of which can be cancelled
- * at once once the user confirms it. Nothing while the queue is empty.
+ * The items of the download queue, in the order they were queued, in a list that draws the rows in view alone and asks
+ * for their pages: those downloading with how far they have got, the others waiting for their turn, each of which can
+ * be cancelled, and all of which can be cancelled at once once the user confirms it. Tells that the queue is empty
+ * while it is.
  */
 export function DownloadQueue() {
   const { t } = useTranslation();
-  const headingId = useId();
   const { count, changes } = useHostStore((state) => state.queue);
-  const transfers = useHostStore((state) => state.transfers);
   const plugins = useHostStore((state) => state.plugins);
-  const [pages, setPages] = useState(1);
+  const { scrollerRef, start, end } = useVisibleRange(count, DOWNLOAD_ROW_HEIGHT);
+  const { rows, error } = useListPages(askQueuePage, changes, start, end);
   const [confirming, setConfirming] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const shown = Math.min(count, pages * DOWNLOADS_PAGE);
-  const { rows, error } = useListPages(askQueuePage, changes, 0, shown);
+  const [cancelFailures, setCancelFailures] = useState<ReadonlyMap<number, string>>(() => new Map());
 
   async function cancelAll() {
     setFailure(null);
@@ -46,15 +46,12 @@ export function DownloadQueue() {
   }
 
   if (count === 0) {
-    return null;
+    return <Text color="secondary">{t('downloads.queue.empty')}</Text>;
   }
 
   return (
-    <section className={classes.queue} aria-labelledby={headingId}>
+    <section className={classes.queue} aria-label={t('downloads.queue.label')}>
       <header className={classes.header}>
-        <Heading id={headingId} tag="h2" size="xs">
-          {t('downloads.queue.label')}
-        </Heading>
         <Button size="s" variant="ghost" color="secondary" onClick={() => setConfirming(true)}>
           {t('downloads.queue.cancelAll')}
         </Button>
@@ -69,29 +66,22 @@ export function DownloadQueue() {
           {t('downloads.failed', { message: failure })}
         </Text>
       )}
-      <ul className={classes.items}>
-        {rows.map(
-          (item) =>
-            item && (
-              <QueuedRow
-                key={item.id}
-                item={item}
-                plugin={pluginName(plugins, item.plugin)}
-                transfer={transfers.find((transfer) => transfer.id === item.id)}
-              />
-            )
+      <VirtualList
+        label={t('downloads.queue.label')}
+        count={count}
+        rowHeight={DOWNLOAD_ROW_HEIGHT}
+        start={start}
+        rows={rows}
+        scrollerRef={scrollerRef}>
+        {(item) => (
+          <QueuedRow
+            item={item}
+            plugin={pluginName(plugins, item.plugin)}
+            failure={cancelFailures.get(item.id)}
+            onFailure={(cancelFailure) => setCancelFailures((current) => withNotice(current, item.id, cancelFailure))}
+          />
         )}
-      </ul>
-      {shown < count && (
-        <Button
-          size="s"
-          variant="ghost"
-          color="secondary"
-          className={classes.more}
-          onClick={() => setPages((previous) => previous + 1)}>
-          {t('downloads.queue.more')}
-        </Button>
-      )}
+      </VirtualList>
       {confirming && (
         <CancelAll
           count={count}
@@ -140,22 +130,28 @@ interface QueuedRowProps {
   item: QueuedItem;
   /** The name of the item's plugin. */
   plugin: string;
-  /** How far the item has got, while it is downloading. */
-  transfer?: Transfer;
+  /** Why cancelling the item failed, the last time the user tried, if it did. */
+  failure?: string;
+  /** Keeps why cancelling the item failed, or forgets it with `null`. */
+  onFailure: (failure: string | null) => void;
 }
 
-function QueuedRow({ item, plugin, transfer }: QueuedRowProps) {
-  const { t } = useTranslation();
-  const [error, setError] = useState<string | null>(null);
+/**
+ * An item of the queue: whether it waits for its turn, or how far it has got, which it alone is rendered again for as
+ * its progress comes.
+ */
+function QueuedRow({ item, plugin, failure, onFailure }: QueuedRowProps) {
+  const { t, i18n } = useTranslation();
+  const transfer = useHostStore((state) => state.transfers.find((candidate) => candidate.id === item.id));
   const title = itemTitle(item);
 
   async function cancel() {
-    setError(null);
+    onFailure(null);
 
     try {
       await client.invoke('downloads:cancel', { id: item.id });
     } catch (cause) {
-      setError(failureMessage(cause));
+      onFailure(failureMessage(cause));
     }
   }
 
@@ -164,6 +160,11 @@ function QueuedRow({ item, plugin, transfer }: QueuedRowProps) {
       title={title}
       plugin={plugin}
       thumbnail={item.thumbnail ? downloadThumbnailUrl(item.id) : undefined}
+      status={
+        <Text tag="span" size="xs" color="secondary">
+          {item.downloading ? transferWords(transfer, t, i18n.language) : t('downloads.queue.waiting')}
+        </Text>
+      }
       actions={
         <Button
           size="s"
@@ -174,23 +175,18 @@ function QueuedRow({ item, plugin, transfer }: QueuedRowProps) {
           {t('downloads.queue.cancel')}
         </Button>
       }>
-      {item.downloading ? (
-        <TransferProgress title={title} transfer={transfer} />
-      ) : (
-        <Text size="s" color="secondary">
-          {t('downloads.queue.waiting')}
+      {failure !== undefined ? (
+        <Text tag="span" size="xs" color="danger">
+          {t('downloads.failed', { message: failure })}
         </Text>
-      )}
-      {error !== null && (
-        <Text size="s" color="danger">
-          {t('downloads.failed', { message: error })}
-        </Text>
-      )}
+      ) : item.downloading ? (
+        <TransferBar title={title} transfer={transfer} />
+      ) : undefined}
     </DownloadRow>
   );
 }
 
-interface TransferProgressProps {
+interface TransferBarProps {
   /** What the item is called. */
   title: string;
   /** How far the item has got, once the main process has told it. */
@@ -198,69 +194,51 @@ interface TransferProgressProps {
 }
 
 /**
- * How far a download has got, as a bar and in words: the bytes its stream received, of those its response told, which
- * of its streams it is, if it has several, and which segment, for an HLS stream, which the bar counts; then the share
- * of the result written while its streams are put together, if it is known.
+ * How far a download has got, as a bar: the bytes its stream received, of those its response told, or the segments of
+ * an HLS stream done; then the share of the result written while its streams are put together, if it is known.
  */
-function TransferProgress({ title, transfer }: TransferProgressProps) {
-  const { t, i18n } = useTranslation();
+function TransferBar({ title, transfer }: TransferBarProps) {
+  const { t } = useTranslation();
 
   if (transfer?.assembly) {
-    return <AssemblyProgress title={title} fraction={transfer.assembly.fraction} />;
+    return (
+      <progress
+        className={classes.progress}
+        max={1}
+        value={transfer.assembly.fraction ?? undefined}
+        aria-label={t('downloads.queue.assemblingLabel', { title })}
+      />
+    );
   }
 
   const segments = transfer?.segments;
 
   return (
-    <>
-      <progress
-        className={classes.progress}
-        max={segments ? segments.count : (transfer?.total ?? undefined)}
-        value={segments ? segments.done : transfer?.total === null ? undefined : transfer?.received}
-        aria-label={t('downloads.queue.downloading', { title })}
-      />
-      {transfer !== undefined && (
-        <Text size="xs" color="secondary">
-          {transferWords(transfer, t, i18n.language)}
-        </Text>
-      )}
-    </>
-  );
-}
-
-interface AssemblyProgressProps {
-  /** What the item is called. */
-  title: string;
-  /** The share of the result written, from 0 to 1, if it is known. */
-  fraction: number | null;
-}
-
-/** How far putting the streams of a download together has got, as a bar and in words. */
-function AssemblyProgress({ title, fraction }: AssemblyProgressProps) {
-  const { t, i18n } = useTranslation();
-
-  return (
-    <>
-      <progress
-        className={classes.progress}
-        max={1}
-        value={fraction ?? undefined}
-        aria-label={t('downloads.queue.assemblingLabel', { title })}
-      />
-      <Text size="xs" color="secondary">
-        {fraction === null
-          ? t('downloads.queue.assembling')
-          : t('downloads.queue.assemblingShare', { share: formatShare(fraction, i18n.language) })}
-      </Text>
-    </>
+    <progress
+      className={classes.progress}
+      max={segments ? segments.count : (transfer?.total ?? undefined)}
+      value={segments ? segments.done : transfer?.total === null ? undefined : transfer?.received}
+      aria-label={t('downloads.queue.downloading', { title })}
+    />
   );
 }
 
 /**
- * How far a download whose streams are not being put together has got, in words: the bytes its stream received, of
- * those its response told, the segment it is at, for an HLS stream, and the stream it is at, if it has several.
+ * How far a download has got, in words: the bytes its stream received, of those its response told, the segment it is
+ * at, for an HLS stream, and the stream it is at, if it has several; or, while its streams are put together, the share
+ * of the result written, if it is known; or that it is starting, until the main process has told.
  */
-function transferWords(transfer: Transfer, t: TFunction, language: string): string {
+function transferWords(transfer: Transfer | undefined, t: TFunction, language: string): string {
+  if (!transfer) {
+    return t('downloads.queue.starting');
+  }
+
+  if (transfer.assembly) {
+    return transfer.assembly.fraction === null
+      ? t('downloads.queue.assembling')
+      : t('downloads.queue.assemblingShare', { share: formatShare(transfer.assembly.fraction, language) });
+  }
+
   const { received, total, segments, streams } = transfer;
   const bytes =
     total === null

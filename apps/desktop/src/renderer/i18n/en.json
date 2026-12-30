@@ -2,13 +2,6 @@
   "app": {
     "version": "{{name}} {{version}}"
   },
-  "navigation": {
-    "label": "Screens",
-    "home": "Home",
-    "downloads": "Downloads",
-    "downloadsCount": "Downloads ({{count}})",
-    "waiting": "A plugin is waiting for your choice on Home"
-  },
   "home": {
     "link": {
       "label": "Link",
@@ -144,6 +137,7 @@
     "queue": {
       "label": "Queue",
       "waiting": "Waiting for its turn.",
+      "starting": "Starting…",
       "downloading": "Downloading {{title}}",
       "progress": "{{received}} of {{total}}",
       "stream": "Stream {{number}} of {{count}}: {{progress}}",
@@ -153,14 +147,14 @@
       "assemblingLabel": "Putting {{title}} together",
       "cancel": "Cancel",
       "cancelLabel": "Cancel the download of {{title}}",
-      "more": "Show more",
       "cancelAll": "Cancel all",
       "cancelling": {
         "title": "Cancel every download in the queue?",
         "text": "Downloads in the queue: {{count}}. They stop and go to the history as cancelled. Retry all leaves cancelled downloads be; each can still be retried on its own.",
         "confirm": "Cancel all",
         "keep": "Keep them"
-      }
+      },
+      "empty": "The queue is empty."
     },
     "history": {
       "label": "History",
@@ -195,12 +189,23 @@
       "retry": "Retry",
       "retryLabel": "Download {{title}} again",
       "unavailable": "{{name}} cannot run now.",
-      "full": "The queue holds as many downloads of {{name}} as it takes.",
-      "more": "Show more",
+      "full": "The queue holds as many downloads of {{name}} as it takes."
+    },
+    "panel": {
+      "label": "Downloads",
+      "title": "Downloads",
+      "idle": "Nothing in the queue",
+      "queued": "In the queue: {{count}}",
+      "downloading": "Downloading: {{count}}",
+      "retryable": "Failed or stopped: {{count}}",
       "retryAll": "Retry all ({{count}})",
       "retryAllLabel": "Download again every download that failed or stopped: {{count}}",
       "retried": "Queued again: {{queued}}.",
-      "retriedLeft": "Queued again: {{queued}}. The queue took no more, and {{left}} are left as they were."
+      "retriedLeft": "Queued again: {{queued}}. The queue took no more, and {{left}} are left as they were.",
+      "resize": "Height of the downloads panel",
+      "queue": "Queue",
+      "queueCount": "Queue ({{count}})",
+      "history": "History"
     }
   }
 }

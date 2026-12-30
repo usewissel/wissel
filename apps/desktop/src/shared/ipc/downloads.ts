@@ -86,9 +86,20 @@ export const historyPageSchema = z.array(historyItemSchema);
 /** The argument of a call for a page of the queue or of the history: its number, from 0. */
 export const downloadsPageSchema = z.strictObject({ page: z.number().int().nonnegative() });
 
+/** The downloads panel as the interface shows it: whether it is open, and the height the user gave it, if they did. */
+export const downloadsPanelSchema = z.object({ open: z.boolean(), height: z.number().int().positive().nullable() });
+
+/** The argument of a call that opens, closes or resizes the downloads panel: what changes of it. */
+export const downloadsPanelChangeSchema = z.strictObject({
+  open: z.boolean().optional(),
+  height: z.number().int().positive().optional(),
+});
+
 /** The argument of a call about one download item. */
 export const downloadItemSchema = z.strictObject({ id: itemIdSchema });
 
 export type QueuedItem = z.output<typeof queuedItemSchema>;
 export type Transfer = z.output<typeof transferSchema>;
 export type HistoryItem = z.output<typeof historyItemSchema>;
+export type DownloadsPanel = z.output<typeof downloadsPanelSchema>;
+export type DownloadsPanelChange = z.output<typeof downloadsPanelChangeSchema>;

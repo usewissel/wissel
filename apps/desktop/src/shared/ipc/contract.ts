@@ -3,6 +3,8 @@ import * as z from 'zod';
 import {
   downloadItemSchema,
   downloadsPageSchema,
+  downloadsPanelChangeSchema,
+  downloadsPanelSchema,
   historyPageSchema,
   queuePageSchema,
   transferSchema,
@@ -64,6 +66,8 @@ const stateSnapshotSchema = z.object({
   transfers: z.object({ revision: revisionSchema, value: transfersSchema }),
   /** The history of downloads, counted; its items come a page at a time. */
   history: z.object({ revision: revisionSchema, value: historySchema }),
+  /** The downloads panel, as the main process keeps it for the app's run. */
+  downloadsPanel: z.object({ revision: revisionSchema, value: downloadsPanelSchema }),
 });
 
 /** A change to one slice of the mirrored state: the slice whole, with the revision of the change. */
@@ -77,6 +81,7 @@ const stateChangeSchema = z.discriminatedUnion('slice', [
   z.object({ slice: z.literal('queue'), revision: revisionSchema, value: queueSchema }),
   z.object({ slice: z.literal('transfers'), revision: revisionSchema, value: transfersSchema }),
   z.object({ slice: z.literal('history'), revision: revisionSchema, value: historySchema }),
+  z.object({ slice: z.literal('downloadsPanel'), revision: revisionSchema, value: downloadsPanelSchema }),
 ]);
 
 const pluginIdSchema = z.strictObject({ id: z.string() });
@@ -139,6 +144,8 @@ export const calls = {
   'downloads:history': { args: downloadsPageSchema, result: historyPageSchema },
   /** Cancels the item of the download queue; an item no longer in the queue is let be. */
   'downloads:cancel': { args: downloadItemSchema, result: z.void() },
+  /** Opens, closes or resizes the downloads panel, as the argument says. */
+  'downloads:panel': { args: downloadsPanelChangeSchema, result: z.void() },
   /** Cancels every item of the download queue. */
   'downloads:cancel-all': { args: z.undefined(), result: z.void() },
   /**

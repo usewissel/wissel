@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StateChange } from '../../shared/ipc/contract';
 import type { DownloadsPart, EmptiedQueue, HistoryItem, QueuedItem, Transfer } from '../downloads';
 
-import { handleDownloadCalls, mirrorDownloads, notifyWhenEmptied } from './downloads';
+import {
+  changeDownloadsPanel,
+  handleDownloadCalls,
+  handleDownloadsPanelCalls,
+  mirrorDownloads,
+  notifyWhenEmptied,
+} from './downloads';
 import { createMirror } from './mirror';
 
 const app = { name: 'Wissel', version: '0.1.0' };
@@ -45,6 +51,7 @@ describe('mirrorDownloads', () => {
         queue: { count: 0, changes: 0 },
         transfers: [],
         history: { count: 0, retryable: 0, changes: 0 },
+        downloadsPanel: { open: false, height: null },
       },
       (change) => changes.push(change)
     );
@@ -133,6 +140,76 @@ describe('mirrorDownloads', () => {
     vi.advanceTimersByTime(100);
 
     expect(changes).toEqual([{ slice: 'queue', revision: 1, value: { count: 1000, changes: 1 } }]);
+  });
+});
+
+describe('the downloads panel', () => {
+  /** The panel's slice in a mirror, and its call registered with a stand-in for `ipcMain`. */
+  function panel() {
+    const changes: StateChange[] = [];
+    const mirror = createMirror(
+      {
+        app,
+        plugins: [],
+        runs: [],
+        pickers: [],
+        remembered: [],
+        signIns: [],
+        queue: { count: 0, changes: 0 },
+        transfers: [],
+        history: { count: 0, retryable: 0, changes: 0 },
+        downloadsPanel: { open: false, height: null },
+      },
+      (change) => changes.push(change)
+    );
+    const handle = vi.fn();
+
+    handleDownloadsPanelCalls({ handle } as unknown as Pick<IpcMain, 'handle'>, () => true, mirror);
+
+    const [[channel, call]] = handle.mock.calls;
+
+    expect(channel).toBe('downloads:panel');
+
+    return {
+      mirror,
+      changes,
+      change: (args: unknown): unknown => call({ senderFrame: null } as IpcMainInvokeEvent, args),
+    };
+  }
+
+  it('opens, closes and resizes the panel as the interface says, keeping what the call does not name', () => {
+    const { changes, change } = panel();
+
+    change({ open: true });
+    change({ height: 420 });
+    change({ open: false });
+
+    expect(changes.map(({ slice, value }) => ({ slice, value }))).toEqual([
+      { slice: 'downloadsPanel', value: { open: true, height: null } },
+      { slice: 'downloadsPanel', value: { open: true, height: 420 } },
+      { slice: 'downloadsPanel', value: { open: false, height: 420 } },
+    ]);
+  });
+
+  it('opens the panel for the main process, at the height it has', () => {
+    const { mirror, change } = panel();
+
+    change({ height: 300 });
+    changeDownloadsPanel(mirror, { open: true });
+
+    expect(mirror.snapshot().downloadsPanel.value).toEqual({ open: true, height: 300 });
+  });
+
+  it.each([
+    ['a height that is not whole', { height: 300.5 }],
+    ['a height of nothing', { height: 0 }],
+    ['an open that is not a boolean', { open: 'yes' }],
+    ['a key of its own', { open: true, width: 10 }],
+  ])('refuses %s', (_case, args) => {
+    const { changes, change } = panel();
+
+    expect(() => change(args)).toThrow(/^Refused downloads:panel: /);
+    expect(changes).toEqual([]);
   });
 });
 

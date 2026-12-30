@@ -1,31 +1,22 @@
 .queue {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--uu-space-s);
-}
-
-.items {
-  display: flex;
-  flex-direction: column;
-  gap: var(--uu-space-xs);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.progress {
-  width: 100%;
-}
-
-.more {
-  align-self: center;
+  min-height: 0;
 }
 
 .header {
   display: flex;
+  flex: none;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--uu-space-s);
+}
+
+.progress {
+  display: block;
+  width: 100%;
 }
 
 .dialog {
