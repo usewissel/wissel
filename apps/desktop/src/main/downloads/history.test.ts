@@ -12,6 +12,7 @@ import {
   historyPage,
   insertItem,
   itemsToRetry,
+  keyStates,
   requeueItems,
   setThumbnail,
   stopUnfinished,
@@ -297,6 +298,69 @@ describe('the history of downloads', () => {
 
       expect(downloadedKeys(database, PLUGIN, ['d', 'c', 'a', 'b', 'x', 'a'])).toEqual(['a', 'a']);
       expect(downloadedKeys(database, PLUGIN, [])).toEqual([]);
+    });
+  });
+
+  describe('keyStates', () => {
+    const failed: Ending = { kind: 'failed', failure: { kind: 'network', message: 'net::ERR_FAILED' } };
+
+    it("tells of each key whether it is queued, whether it finished and how its last item ended, in the keys' order", () => {
+      queued({ key: 'queued' });
+      endItems(database, [queued({ key: 'finished' })], FINISHED, 2000);
+      endItems(database, [queued({ key: 'failed' })], failed, 2000);
+      endItems(database, [queued({ key: 'cancelled' })], { kind: 'cancelled' }, 2000);
+      endItems(database, [queued({ key: 'stopped' })], { kind: 'stopped', reason: 'quit' }, 2000);
+      endItems(database, [queued({ plugin: 'example.gallery', key: 'other' })], FINISHED, 2000);
+
+      expect(
+        keyStates(database, PLUGIN, [
+          'stopped',
+          'queued',
+          'unknown',
+          'finished',
+          'other',
+          'failed',
+          'cancelled',
+          'queued',
+        ])
+      ).toEqual([
+        { key: 'stopped', queued: false, downloaded: false, ended: 'stopped' },
+        { key: 'queued', queued: true, downloaded: false },
+        { key: 'unknown', queued: false, downloaded: false },
+        { key: 'finished', queued: false, downloaded: true, ended: 'finished' },
+        { key: 'other', queued: false, downloaded: false },
+        { key: 'failed', queued: false, downloaded: false, ended: 'failed' },
+        { key: 'cancelled', queued: false, downloaded: false, ended: 'cancelled' },
+        { key: 'queued', queued: true, downloaded: false },
+      ]);
+      expect(keyStates(database, PLUGIN, [])).toEqual([]);
+    });
+
+    it('tells a key downloaded once one of its items finished, and how the last to end ended, the later item among those ended at once', () => {
+      endItems(database, [queued({ key: 'a' })], FINISHED, 2000);
+      endItems(database, [queued({ key: 'a' })], failed, 3000);
+      endItems(database, [queued({ key: 'b' })], { kind: 'cancelled' }, 3000);
+      endItems(database, [queued({ key: 'b' })], { kind: 'stopped', reason: 'plugin' }, 3000);
+      endItems(database, [queued({ key: 'b' })], failed, 2000);
+
+      expect(keyStates(database, PLUGIN, ['a', 'b'])).toEqual([
+        { key: 'a', queued: false, downloaded: true, ended: 'failed' },
+        { key: 'b', queued: false, downloaded: false, ended: 'stopped' },
+      ]);
+    });
+
+    it('tells a key queued again by a retry as queued, its item no longer ended, and one queued anew beside its history', () => {
+      const retried = queued({ key: 'retried' });
+
+      endItems(database, [retried], failed, 2000);
+      requeueItems(database, [retried], 3000);
+      endItems(database, [queued({ key: 'anew' })], FINISHED, 2000);
+      queued({ key: 'anew' });
+
+      expect(keyStates(database, PLUGIN, ['retried', 'anew'])).toEqual([
+        { key: 'retried', queued: true, downloaded: false },
+        { key: 'anew', queued: true, downloaded: true, ended: 'finished' },
+      ]);
     });
   });
 });

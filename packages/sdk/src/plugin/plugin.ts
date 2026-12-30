@@ -1,4 +1,4 @@
-import type { DownloadRequest } from '../schemas/context/downloads.js';
+import type { DownloadRequest, KeyState } from '../schemas/context/downloads.js';
 import type { HttpRequest } from '../schemas/context/http.js';
 import type { Progress } from '../schemas/context/progress.js';
 import type { JsonValue } from '../schemas/context/storage.js';
@@ -52,6 +52,12 @@ export interface DownloadsCapability {
 
   /** Resolves with those of `keys` whose downloads finished, whenever they did. */
   downloaded(keys: readonly string[]): Promise<string[]>;
+
+  /**
+   * Resolves with what the host knows of each of `keys`, in their order: whether an item under it is in the queue now,
+   * whether one ever finished, and how the last of them to end ended. The plugin is not told when that changes.
+   */
+  states(keys: readonly string[]): Promise<KeyState[]>;
 }
 
 /** The plugin's download folder. */
@@ -125,8 +131,12 @@ export interface Context<S extends SettingsOf<S> = SettingsValues> {
 
 /** What a plugin's entry point exports by default. */
 export interface Plugin<S extends SettingsOf<S> = SettingsValues> {
-  /** Handles a link the user handed to the plugin. From here the plugin leads (ADR-0004). */
-  handle(url: string, ctx: Context<S>): Promise<void>;
+  /**
+   * Handles a link the user handed to the plugin. From here the plugin leads (ADR-0004). It may resolve with a summary
+   * of the run, a text the host shows as the run finished, cut to 1000 characters; resolving with anything else but a
+   * text or nothing fails the run.
+   */
+  handle(url: string, ctx: Context<S>): Promise<string | void>;
 }
 
 /** Gives a plugin its type, with `ctx` typed in `handle`: `export default definePlugin({ async handle(url, ctx) {} })`. */

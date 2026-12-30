@@ -1956,6 +1956,23 @@ describe('createDownloads', () => {
     });
   });
 
+  it('tells what it knows of the keys of a plugin as its items are queued and end', async () => {
+    const downloads = create();
+
+    downloads.enqueue(PLUGIN, file('a.mp4', { key: 'a' }));
+
+    expect(downloads.states(PLUGIN, ['a', 'b'])).toEqual([
+      { key: 'a', queued: true, downloaded: false },
+      { key: 'b', queued: false, downloaded: false },
+    ]);
+
+    await (await callFor('https://archive.org/a.mp4')).respond({ pieces: ['a film'] });
+    await historyOnceDone(downloads);
+
+    expect(downloads.states(PLUGIN, ['a'])).toEqual([{ key: 'a', queued: false, downloaded: true, ended: 'finished' }]);
+    expect(downloads.states(OTHER, ['a'])).toEqual([{ key: 'a', queued: false, downloaded: false }]);
+  });
+
   it("writes a plugin's text file in its download folder, marked", async () => {
     const downloads = create();
 

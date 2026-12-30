@@ -96,6 +96,7 @@ describe('createContext', () => {
   it('passes the arguments of every other call, several of them by name', async () => {
     const answers: Record<string, unknown> = {
       'downloads.downloaded': ['a'],
+      'downloads.states': [{ key: 'a', queued: true, downloaded: false }],
       'storage.get': 1,
       'storage.keys': ['k'],
       'settings.get': { quality: 'best' },
@@ -105,6 +106,7 @@ describe('createContext', () => {
 
     await expect(ctx.downloads.enqueue(download)).resolves.toBeUndefined();
     await expect(ctx.downloads.downloaded(['a', 'b'])).resolves.toEqual(['a']);
+    await expect(ctx.downloads.states(['a'])).resolves.toEqual([{ key: 'a', queued: true, downloaded: false }]);
     await expect(ctx.files.write('film.json', '{}')).resolves.toBeUndefined();
     await expect(ctx.storage.get('k')).resolves.toBe(1);
     await expect(ctx.storage.set('k', 2)).resolves.toBeUndefined();
@@ -116,6 +118,7 @@ describe('createContext', () => {
     expect(calls).toEqual([
       { name: 'downloads.enqueue', args: download },
       { name: 'downloads.downloaded', args: ['a', 'b'] },
+      { name: 'downloads.states', args: ['a'] },
       { name: 'files.write', args: { path: 'film.json', content: '{}' } },
       { name: 'storage.get', args: 'k' },
       { name: 'storage.set', args: { key: 'k', value: 2 } },

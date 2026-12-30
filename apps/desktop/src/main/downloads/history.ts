@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { DownloadTags, Stream } from '@wissel/sdk';
+import type { DownloadTags, KeyState, Stream } from '@wissel/sdk';
 
 import type { PlaylistProblem } from './playlist';
 
@@ -237,6 +237,50 @@ export function downloadedKeys(database: DatabaseSync, plugin: string, keys: rea
   const finished = new Set(rows.map((row) => row.item_key));
 
   return keys.filter((key) => finished.has(key));
+}
+
+/**
+ * What the database knows of each of `keys`, item keys of the plugin `plugin`, in their order: whether an item under it
+ * is queued, whether one finished, and how the last of them to end ended, the one queued later among those that ended
+ * at once. Reads the items of the keys alone, by the index of the plugin's keys.
+ */
+export function keyStates(database: DatabaseSync, plugin: string, keys: readonly string[]): KeyState[] {
+  const rows = database
+    .prepare(
+      `SELECT id, item_key, state, ended_at FROM downloads
+       WHERE plugin_id = :plugin AND item_key IN (SELECT value FROM json_each(:keys))`
+    )
+    .all({ plugin, keys: JSON.stringify(keys) }) as Pick<ItemRow, 'id' | 'item_key' | 'state' | 'ended_at'>[];
+  const known = new Map<string, { state: KeyState; last?: { id: number; endedAt: number } }>();
+
+  for (const row of rows) {
+    const key = row.item_key as string;
+    const entry = known.get(key) ?? { state: { key, queued: false, downloaded: false } };
+
+    known.set(key, entry);
+
+    if (row.state === 'queued') {
+      entry.state.queued = true;
+      continue;
+    }
+
+    if (row.state === 'finished') {
+      entry.state.downloaded = true;
+    }
+
+    const endedAt = row.ended_at as number;
+    const later =
+      entry.last === undefined ||
+      endedAt > entry.last.endedAt ||
+      (endedAt === entry.last.endedAt && row.id > entry.last.id);
+
+    if (later) {
+      entry.last = { id: row.id, endedAt };
+      entry.state.ended = row.state;
+    }
+  }
+
+  return keys.map((key) => ({ ...(known.get(key)?.state ?? { key, queued: false, downloaded: false }) }));
 }
 
 function itemOf(row: ItemRow): StoredItem {

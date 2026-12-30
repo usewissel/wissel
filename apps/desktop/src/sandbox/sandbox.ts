@@ -20,9 +20,11 @@ interface PendingCall {
  * Runs the plugin whose code is at `entry` among its files over `port`, the sandbox's port to the main process. It
  * imports the code with `importModule` and tells the main process whether it is ready; from then on it runs the
  * plugin's `handle` for every run the main process asks for, with a context whose calls travel over the port and whose
- * texts come with the run, and tells how each run ended. Once a run is over, its signal is aborted, so that work the plugin left running stops. A
- * run the main process cancels has its signal aborted, and its calls still waiting for an answer rejected, at once.
- * What kept the code from loading, and what `handle` threw, also go to the sandbox's console, which its DevTools show.
+ * texts come with the run, and tells how each run ended: returned, with the summary `handle` resolved with unless it
+ * gave none or an empty text, or threw, as a `TypeError` once `handle` resolved with anything but a text or nothing.
+ * Once a run is over, its signal is aborted, so that work the plugin left running stops. A run the main process
+ * cancels has its signal aborted, and its calls still waiting for an answer rejected, at once. What kept the code from
+ * loading, and what `handle` threw, also go to the sandbox's console, which its DevTools show.
  */
 export async function startSandbox(port: MessagePort, entry: string, importModule: ImportModule): Promise<void> {
   const pending = new Map<number, PendingCall>();
@@ -78,11 +80,16 @@ export async function startSandbox(port: MessagePort, entry: string, importModul
     controllers.set(run, controller);
 
     try {
-      await plugin.handle(
+      const summary: unknown = await plugin.handle(
         url,
         createContext(hostCall, (progress) => report(run, progress), controller.signal, { locale, texts })
       );
-      post({ type: 'returned', run });
+
+      if (summary !== undefined && typeof summary !== 'string') {
+        throw new TypeError(`handle resolved with ${describe(summary)}, where a summary is a text or nothing`);
+      }
+
+      post({ type: 'returned', run, ...(summary !== undefined && summary !== '' && { summary }) });
     } catch (error) {
       post({ type: 'threw', run, error: thrown(error) });
       console.error('handle threw:', error);
@@ -144,6 +151,15 @@ async function loadPlugin(entry: string, importModule: ImportModule): Promise<Pl
   }
 
   return plugin as Plugin;
+}
+
+/** What kind of value `value` is, in words. */
+function describe(value: unknown): string {
+  if (value === null) {
+    return 'null';
+  }
+
+  return Array.isArray(value) ? 'an array' : `a value of the type ${typeof value}`;
 }
 
 /** The error a call rejects with, rebuilt from the host's refusal. */

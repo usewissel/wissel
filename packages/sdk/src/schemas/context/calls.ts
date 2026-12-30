@@ -3,7 +3,7 @@ import * as z from 'zod';
 import type { HostErrorData } from '../../plugin/host-error.js';
 import { settingsValuesSchema } from '../manifest/settings.js';
 
-import { downloadRequestSchema, itemKeysSchema } from './downloads.js';
+import { downloadRequestSchema, itemKeysSchema, keyStatesSchema } from './downloads.js';
 import { fileWriteSchema } from './files.js';
 import { httpRequestSchema, httpResponseSchema } from './http.js';
 import { progressSchema } from './progress.js';
@@ -22,6 +22,7 @@ export const contextCalls = {
   'ui.signIn': { args: signInPageSchema, result: z.void() },
   'downloads.enqueue': { args: downloadRequestSchema, result: z.void() },
   'downloads.downloaded': { args: itemKeysSchema, result: itemKeysSchema },
+  'downloads.states': { args: itemKeysSchema, result: keyStatesSchema },
   'files.write': { args: fileWriteSchema, result: z.void() },
   'storage.get': { args: storageKeySchema, result: jsonValueSchema.optional() },
   'storage.set': { args: z.strictObject({ key: storageKeySchema, value: storageValueSchema }), result: z.void() },
