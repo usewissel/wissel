@@ -273,9 +273,9 @@ function videoAndAudio(path = 'Films/film.mkv'): DownloadRequest {
 
 /** Waits until the queue is empty and gives the endings of the history, the last to end first. */
 async function historyOnceDone(downloads: Downloads) {
-  await vi.waitFor(() => expect(downloads.queue()).toEqual([]));
+  await vi.waitFor(() => expect(downloads.queue(0, 10)).toEqual([]));
 
-  return downloads.history(null, 100).items.map(({ path, ending }) => ({ path, ending }));
+  return downloads.history(0, 100).map(({ path, ending }) => ({ path, ending }));
 }
 
 describe('createDownloads', () => {
@@ -292,7 +292,7 @@ describe('createDownloads', () => {
         })
       );
 
-      expect(downloads.queue()).toEqual([
+      expect(downloads.queue(0, 10)).toEqual([
         { id: 1, plugin: PLUGIN, title: 'A film', path: 'Films/film.mp4', thumbnail: false, downloading: true },
       ]);
 
@@ -309,7 +309,7 @@ describe('createDownloads', () => {
       expect(await historyOnceDone(downloads)).toEqual([
         { path: 'Films/film.mp4', ending: { kind: 'finished', savedPath: 'Films/film.mp4', size: 4 } },
       ]);
-      expect(downloads.history(null, 1).items).toEqual([
+      expect(downloads.history(0, 1)).toEqual([
         expect.objectContaining({
           id: 1,
           plugin: PLUGIN,
@@ -335,7 +335,7 @@ describe('createDownloads', () => {
 
       await vi.waitFor(() => expect(calls).toHaveLength(3));
 
-      expect(downloads.queue().map((item) => item.downloading)).toEqual([true, true, true, false]);
+      expect(downloads.queue(0, 10).map((item) => item.downloading)).toEqual([true, true, true, false]);
       expect(calls.map((call) => call.stream.url).sort()).toEqual([
         'https://archive.org/a',
         'https://archive.org/b',
@@ -345,6 +345,54 @@ describe('createDownloads', () => {
       await (await callFor('https://archive.org/b')).respond();
 
       await callFor('https://archive.org/d');
+    });
+
+    it('gives the items of the queue from an offset, in the order they were queued', () => {
+      const downloads = create();
+
+      for (const name of ['a', 'b', 'c', 'd', 'e']) {
+        downloads.enqueue(PLUGIN, file(name));
+      }
+
+      expect(downloads.queue(2, 2).map(({ id, downloading }) => ({ id, downloading }))).toEqual([
+        { id: 3, downloading: true },
+        { id: 4, downloading: false },
+      ]);
+      expect(downloads.queue(4, 10).map(({ id }) => id)).toEqual([5]);
+      expect(downloads.queue(5, 10)).toEqual([]);
+    });
+
+    it('counts the items of the queue and of the history as they are queued, end and are queued again', async () => {
+      insertItem(database, {
+        plugin: PLUGIN,
+        streams: [{ url: 'https://archive.org/left' }],
+        path: 'left',
+        folder: join(base, 'Wissel', PLUGIN),
+        queuedAt: 1,
+      });
+
+      const downloads = create();
+
+      expect(downloads.counts()).toEqual({ queue: 0, history: 1 });
+
+      for (const name of ['a', 'b', 'c', 'd', 'e']) {
+        downloads.enqueue(PLUGIN, file(name));
+      }
+
+      downloads.cancel(6);
+
+      expect(downloads.counts()).toEqual({ queue: 4, history: 2 });
+
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+      changePlugins(() => sites.delete(PLUGIN));
+
+      expect(downloads.counts()).toEqual({ queue: 3, history: 3 });
+
+      await vi.waitFor(() => expect(downloads.counts()).toEqual({ queue: 0, history: 6 }));
+      changePlugins(() => sites.set(PLUGIN, ['archive.org']));
+      downloads.retry(1);
+
+      expect(downloads.counts()).toEqual({ queue: 1, history: 5 });
     });
 
     it("refuses a stream outside the plugin's sites as forbidden", () => {
@@ -381,7 +429,7 @@ describe('createDownloads', () => {
 
       downloads.enqueue(OTHER, { streams: [{ url: 'https://gallery.example/x' }], path: 'x' });
 
-      expect(downloads.queue()).toHaveLength(MAX_QUEUED_DOWNLOADS + 1);
+      expect(downloads.counts().queue).toBe(MAX_QUEUED_DOWNLOADS + 1);
 
       await vi.waitFor(() => expect(calls).toHaveLength(3));
     });
@@ -403,7 +451,7 @@ describe('createDownloads', () => {
       await vi.waitFor(() => expect(calls).toHaveLength(3));
       changePlugins(() => sites.delete(PLUGIN));
       changePlugins(() => sites.set(PLUGIN, ['archive.org']));
-      await vi.waitFor(() => expect(downloads.queue()).toEqual([]));
+      await vi.waitFor(() => expect(downloads.queue(0, 10)).toEqual([]));
       fill();
 
       expect(refusal(() => downloads.enqueue(PLUGIN, file('one more')))).toMatchObject({ code: 'too-large' });
@@ -493,10 +541,8 @@ describe('createDownloads', () => {
 
       downloads.cancel(4);
 
-      expect(downloads.queue().map((item) => item.id)).toEqual([1, 2, 3]);
-      expect(downloads.history(null, 10).items).toEqual([
-        expect.objectContaining({ id: 4, ending: { kind: 'cancelled' } }),
-      ]);
+      expect(downloads.queue(0, 10).map((item) => item.id)).toEqual([1, 2, 3]);
+      expect(downloads.history(0, 10)).toEqual([expect.objectContaining({ id: 4, ending: { kind: 'cancelled' } })]);
 
       await vi.waitFor(() => expect(calls).toHaveLength(3));
       await Promise.all(calls.map((call) => call.respond()));
@@ -521,9 +567,7 @@ describe('createDownloads', () => {
 
       await callFor('https://archive.org/d');
 
-      expect(downloads.history(null, 10).items).toEqual([
-        expect.objectContaining({ id: 1, ending: { kind: 'cancelled' } }),
-      ]);
+      expect(downloads.history(0, 10)).toEqual([expect.objectContaining({ id: 1, ending: { kind: 'cancelled' } })]);
       expect(await partialNames()).not.toContain('1');
     });
 
@@ -537,7 +581,7 @@ describe('createDownloads', () => {
       downloads.cancel(1);
       downloads.cancel(7);
 
-      expect(downloads.history(null, 10).items).toEqual([
+      expect(downloads.history(0, 10)).toEqual([
         expect.objectContaining({ id: 1, ending: expect.objectContaining({ kind: 'finished' }) }),
       ]);
     });
@@ -555,15 +599,15 @@ describe('createDownloads', () => {
 
       changePlugins(() => sites.delete(PLUGIN));
 
-      await vi.waitFor(() => expect(downloads.queue().map((item) => item.id)).toEqual([2]));
+      await vi.waitFor(() => expect(downloads.queue(0, 10).map((item) => item.id)).toEqual([2]));
 
       expect((await callFor('https://archive.org/a')).signal.aborted).toBe(true);
       expect((await callFor('https://gallery.example/b')).signal.aborted).toBe(false);
       expect((await callFor('https://archive.org/c')).signal.aborted).toBe(true);
       expect(
         downloads
-          .history(null, 10)
-          .items.map(({ id, ending }) => ({ id, ending }))
+          .history(0, 10)
+          .map(({ id, ending }) => ({ id, ending }))
           .sort((left, right) => left.id - right.id)
       ).toEqual([
         { id: 1, ending: { kind: 'stopped', reason: 'plugin' } },
@@ -585,14 +629,14 @@ describe('createDownloads', () => {
       changePlugins(() => sites.delete(PLUGIN));
 
       expect(changes).toEqual(['queue', 'history']);
-      expect(downloads.queue().map((item) => item.id)).toEqual([1, 2, 3]);
-      expect(downloads.history(null, 10).items.map(({ id, ending }) => ({ id, ending }))).toEqual([
+      expect(downloads.queue(0, 10).map((item) => item.id)).toEqual([1, 2, 3]);
+      expect(downloads.history(0, 10).map(({ id, ending }) => ({ id, ending }))).toEqual([
         { id: 6, ending: { kind: 'stopped', reason: 'plugin' } },
         { id: 5, ending: { kind: 'stopped', reason: 'plugin' } },
         { id: 4, ending: { kind: 'stopped', reason: 'plugin' } },
       ]);
 
-      await vi.waitFor(() => expect(downloads.queue()).toEqual([]));
+      await vi.waitFor(() => expect(downloads.queue(0, 10)).toEqual([]));
     });
 
     it('keeps downloading when its plugin is read again or updated with the same sites', async () => {
@@ -606,7 +650,7 @@ describe('createDownloads', () => {
       changePlugins(() => undefined);
 
       expect(call.signal.aborted).toBe(false);
-      expect(downloads.queue()).toHaveLength(1);
+      expect(downloads.queue(0, 10)).toHaveLength(1);
     });
 
     it("stops a download once its plugin's sites no longer take the address it downloads from", async () => {
@@ -651,8 +695,8 @@ describe('createDownloads', () => {
 
       expect(downloads.retry(1)).toBe('queued');
       expect(downloads.retry(1)).toBe('queued');
-      expect(downloads.queue()).toEqual([expect.objectContaining({ id: 1, downloading: true })]);
-      expect(downloads.history(null, 10).items).toEqual([]);
+      expect(downloads.queue(0, 10)).toEqual([expect.objectContaining({ id: 1, downloading: true })]);
+      expect(downloads.history(0, 10)).toEqual([]);
 
       await vi.waitFor(() => expect(calls).toHaveLength(2));
       await calls[1].respond({ pieces: ['again'] });
@@ -689,8 +733,8 @@ describe('createDownloads', () => {
 
       const downloads = create();
 
-      expect(downloads.queue()).toEqual([]);
-      expect(downloads.history(null, 10).items.map(({ ending }) => ending)).toEqual([
+      expect(downloads.queue(0, 10)).toEqual([]);
+      expect(downloads.history(0, 10).map(({ ending }) => ending)).toEqual([
         { kind: 'stopped', reason: 'quit' },
         { kind: 'stopped', reason: 'quit' },
       ]);
@@ -710,7 +754,7 @@ describe('createDownloads', () => {
       downloads.close();
 
       expect(calls.map((call) => call.signal.aborted)).toEqual([true, true, true]);
-      expect(downloads.history(null, 10).items.map(({ ending }) => ending)).toEqual(
+      expect(downloads.history(0, 10).map(({ ending }) => ending)).toEqual(
         Array(4).fill({ kind: 'stopped', reason: 'quit' })
       );
 
@@ -894,9 +938,7 @@ describe('createDownloads', () => {
       downloads.close();
 
       expect(assembly.signal.aborted).toBe(true);
-      expect(downloads.history(null, 10).items.map(({ ending }) => ending)).toEqual([
-        { kind: 'stopped', reason: 'quit' },
-      ]);
+      expect(downloads.history(0, 10).map(({ ending }) => ending)).toEqual([{ kind: 'stopped', reason: 'quit' }]);
     });
 
     it("stops an item once its plugin's sites no longer take a stream it is still to download", async () => {
@@ -1202,7 +1244,7 @@ describe('createDownloads', () => {
 
       expect(imageRequests).toEqual([{ plugin: PLUGIN, url: 'https://archive.org/thumbnail.png' }]);
 
-      await vi.waitFor(() => expect(downloads.queue()).toEqual([expect.objectContaining({ thumbnail: true })]));
+      await vi.waitFor(() => expect(downloads.queue(0, 10)).toEqual([expect.objectContaining({ thumbnail: true })]));
 
       expect(await downloads.thumbnail(1)).toEqual({ bytes: Buffer.from('a PNG'), type: 'image/png' });
 
@@ -1218,7 +1260,7 @@ describe('createDownloads', () => {
 
       await vi.waitFor(() => expect(imageRequests).toHaveLength(1));
 
-      expect(downloads.queue()).toEqual([expect.objectContaining({ thumbnail: false })]);
+      expect(downloads.queue(0, 10)).toEqual([expect.objectContaining({ thumbnail: false })]);
       expect(await downloads.thumbnail(1)).toBeUndefined();
     });
 

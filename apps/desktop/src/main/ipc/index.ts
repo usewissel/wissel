@@ -37,6 +37,7 @@ interface IpcModules {
  * alone. Called once, when the app is ready.
  */
 export function registerIpc({ plugins, matching, runtime, picker, downloads, settings, signIn }: IpcModules): void {
+  const counts = downloads.counts();
   const mirror = createMirror(
     {
       app: { name: app.getName(), version: app.getVersion() },
@@ -45,9 +46,9 @@ export function registerIpc({ plugins, matching, runtime, picker, downloads, set
       pickers: picker.open(),
       remembered: picker.remembered(),
       signIns: signIn.requests(),
-      downloads: downloads.queue(),
+      queue: { count: counts.queue, changes: 0 },
       transfers: downloads.transfers(),
-      history: 0,
+      history: { count: counts.history, changes: 0 },
     },
     (change) => hostWebContents()?.send('state:changed', change)
   );

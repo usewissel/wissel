@@ -3,28 +3,36 @@ import { Button, Heading, Text } from '@urapps/ui';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
+import { DOWNLOADS_PAGE } from '../../../../../shared/ipc/downloads';
 import type { QueuedItem, Transfer } from '../../../../../shared/ipc/downloads';
 import { downloadThumbnailUrl } from '../../../../../shared/ipc/media';
 import { formatSize } from '../../../../components';
 import { client, failureMessage } from '../../../../ipc/client';
 import { useHostStore } from '../../../../state/store';
 import { itemTitle, pluginName } from '../../items';
+import { useListPages } from '../../use-list-pages';
 import { DownloadRow } from '../download-row';
 
 import classes from './download-queue.module.css';
 
+/** Asks the main process for the page `page` of the queue. */
+const askQueuePage = (page: number) => client.invoke('downloads:queue', { page });
+
 /**
- * The items of the download queue, in the order they were queued: those downloading with how far they have got, the
- * others waiting for their turn, each of which can be cancelled. Nothing while the queue is empty.
+ * The items of the download queue, in the order they were queued, a page at a time: those downloading with how far
+ * they have got, the others waiting for their turn, each of which can be cancelled. Nothing while the queue is empty.
  */
 export function DownloadQueue() {
   const { t } = useTranslation();
   const headingId = useId();
-  const queue = useHostStore((state) => state.downloads);
+  const { count, changes } = useHostStore((state) => state.queue);
   const transfers = useHostStore((state) => state.transfers);
   const plugins = useHostStore((state) => state.plugins);
+  const [pages, setPages] = useState(1);
+  const shown = Math.min(count, pages * DOWNLOADS_PAGE);
+  const { rows, error } = useListPages(askQueuePage, changes, 0, shown);
 
-  if (queue.length === 0) {
+  if (count === 0) {
     return null;
   }
 
@@ -33,16 +41,34 @@ export function DownloadQueue() {
       <Heading id={headingId} tag="h2" size="xs">
         {t('downloads.queue.label')}
       </Heading>
+      {error !== null && (
+        <Text size="s" color="danger">
+          {t('downloads.failed', { message: error })}
+        </Text>
+      )}
       <ul className={classes.items}>
-        {queue.map((item) => (
-          <QueuedRow
-            key={item.id}
-            item={item}
-            plugin={pluginName(plugins, item.plugin)}
-            transfer={transfers.find((transfer) => transfer.id === item.id)}
-          />
-        ))}
+        {rows.map(
+          (item) =>
+            item && (
+              <QueuedRow
+                key={item.id}
+                item={item}
+                plugin={pluginName(plugins, item.plugin)}
+                transfer={transfers.find((transfer) => transfer.id === item.id)}
+              />
+            )
+        )}
       </ul>
+      {shown < count && (
+        <Button
+          size="s"
+          variant="ghost"
+          color="secondary"
+          className={classes.more}
+          onClick={() => setPages((previous) => previous + 1)}>
+          {t('downloads.queue.more')}
+        </Button>
+      )}
     </section>
   );
 }

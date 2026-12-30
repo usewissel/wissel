@@ -152,7 +152,8 @@
       "assemblingShare": "Putting it together: {{share}}",
       "assemblingLabel": "Putting {{title}} together",
       "cancel": "Cancel",
-      "cancelLabel": "Cancel the download of {{title}}"
+      "cancelLabel": "Cancel the download of {{title}}",
+      "more": "Show more"
     },
     "history": {
       "label": "History",

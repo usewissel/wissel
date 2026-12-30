@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../storage';
 
 import {
+  countHistory,
   downloadedKeys,
   endItems,
   hasItems,
@@ -172,23 +173,30 @@ describe('the history of downloads', () => {
 
       queued();
 
-      const first = historyPage(database, null, 2);
-      const second = historyPage(database, first.next, 2);
-      const third = historyPage(database, second.next, 2);
-
-      expect(first.items.map((item) => item.id)).toEqual([at40, laterAt30]);
-      expect(first.next).toEqual({ endedAt: 30, id: laterAt30 });
-      expect(second.items.map((item) => item.id)).toEqual([at30, at20]);
-      expect(third.items.map((item) => item.id)).toEqual([at10]);
-      expect(third.next).toBeNull();
+      expect(historyPage(database, 0, 2).map((item) => item.id)).toEqual([at40, laterAt30]);
+      expect(historyPage(database, 2, 2).map((item) => item.id)).toEqual([at30, at20]);
+      expect(historyPage(database, 4, 2).map((item) => item.id)).toEqual([at10]);
+      expect(historyPage(database, 6, 2)).toEqual([]);
+      expect(historyPage(database, 1, 3).map((item) => item.id)).toEqual([laterAt30, at30, at20]);
     });
 
-    it('tells no next page after a page that ends the history exactly', () => {
-      endItems(database, [queued()], { kind: 'cancelled' }, 10);
-      endItems(database, [queued()], { kind: 'cancelled' }, 20);
+    it('gives the items of a page whole', () => {
+      const id = queued({ key: 'film', title: 'A film' });
 
-      expect(historyPage(database, null, 2).next).toBeNull();
+      endItems(database, [id], FINISHED, 2000);
+
+      expect(historyPage(database, 0, 1)).toEqual([storedItem(database, id)]);
     });
+  });
+
+  it('counts the items of the history, and not those of the queue', () => {
+    expect(countHistory(database)).toBe(0);
+
+    endItems(database, [queued()], FINISHED, 2000);
+    endItems(database, [queued()], { kind: 'cancelled' }, 3000);
+    queued();
+
+    expect(countHistory(database)).toBe(2);
   });
 
   describe('downloadedKeys', () => {

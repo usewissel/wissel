@@ -1,34 +1,50 @@
 import type { IpcMain, WebFrameMain } from 'electron';
 
-import type { Downloads } from '../downloads';
+import { DOWNLOADS_PAGE } from '../../shared/ipc/downloads';
+import type { Downloads, DownloadsPart } from '../downloads';
 
 import { handleCall } from './calls';
 import type { Mirror } from './mirror';
 
-/** The items a page of the history holds. */
-const HISTORY_PAGE = 50;
+/** How often, at most, the slices of the downloads are sent, in milliseconds. */
+const SEND_INTERVAL = 100;
 
 /**
- * Keeps the slices `downloads`, `transfers` and `history` of `mirror` in step with `downloads`: a change to the queue
- * sends its items whole, a change to the progress of those downloading sends it whole, and a change to the history
- * counts one more in `history`.
+ * Keeps the slices `queue`, `transfers` and `history` of `mirror` in step with `downloads`, sending them together at
+ * most every 100 ms, as they are then: a change to the queue or to the history sends its count with one more change
+ * counted, and a change to the progress of the items downloading sends it whole.
  */
-export function mirrorDownloads(mirror: Mirror, downloads: Pick<Downloads, 'queue' | 'transfers' | 'onChange'>): void {
-  let history = 0;
+export function mirrorDownloads(mirror: Mirror, downloads: Pick<Downloads, 'counts' | 'transfers' | 'onChange'>): void {
+  const changed = new Set<DownloadsPart>();
+  let queueChanges = 0;
+  let historyChanges = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-  downloads.onChange((part) => {
-    if (part === 'queue') {
-      mirror.set('downloads', downloads.queue());
+  function send(): void {
+    const counts = downloads.counts();
+
+    timer = undefined;
+
+    if (changed.has('queue')) {
+      queueChanges += 1;
+      mirror.set('queue', { count: counts.queue, changes: queueChanges });
     }
 
-    if (part === 'transfers') {
+    if (changed.has('transfers')) {
       mirror.set('transfers', downloads.transfers());
     }
 
-    if (part === 'history') {
-      history += 1;
-      mirror.set('history', history);
+    if (changed.has('history')) {
+      historyChanges += 1;
+      mirror.set('history', { count: counts.history, changes: historyChanges });
     }
+
+    changed.clear();
+  }
+
+  downloads.onChange((part) => {
+    changed.add(part);
+    timer ??= setTimeout(send, SEND_INTERVAL);
   });
 }
 
@@ -40,10 +56,15 @@ export function mirrorDownloads(mirror: Mirror, downloads: Pick<Downloads, 'queu
 export function handleDownloadCalls(
   ipcMain: Pick<IpcMain, 'handle'>,
   isHostFrame: (frame: WebFrameMain | null) => boolean,
-  downloads: Pick<Downloads, 'history' | 'cancel' | 'retry' | 'file'>,
+  downloads: Pick<Downloads, 'queue' | 'history' | 'cancel' | 'retry' | 'file'>,
   reveal: (file: string) => Promise<boolean>
 ): void {
-  handleCall(ipcMain, 'downloads:history', isHostFrame, ({ before }) => downloads.history(before, HISTORY_PAGE));
+  handleCall(ipcMain, 'downloads:queue', isHostFrame, ({ page }) =>
+    downloads.queue(page * DOWNLOADS_PAGE, DOWNLOADS_PAGE)
+  );
+  handleCall(ipcMain, 'downloads:history', isHostFrame, ({ page }) =>
+    downloads.history(page * DOWNLOADS_PAGE, DOWNLOADS_PAGE)
+  );
   handleCall(ipcMain, 'downloads:cancel', isHostFrame, ({ id }) => downloads.cancel(id));
   handleCall(ipcMain, 'downloads:retry', isHostFrame, ({ id }) => downloads.retry(id));
   handleCall(ipcMain, 'downloads:reveal', isHostFrame, async ({ id }) => {

@@ -12,6 +12,7 @@ import type { Postprocess } from '../postprocess';
 import { createDownloadFolders } from './files';
 import type { PartialFile } from './files';
 import {
+  countHistory,
   downloadedKeys,
   endItems,
   hasItems,
@@ -22,7 +23,7 @@ import {
   stopUnfinished,
   storedItem,
 } from './history';
-import type { Ending, Failure, HistoryCursor, StoredItem, ThumbnailType } from './history';
+import type { Ending, Failure, StoredItem, ThumbnailType } from './history';
 import { fetchPlaylist, fetchSegments, playlistAddresses } from './hls';
 import type { HlsFetch } from './hls';
 import { PlaylistError } from './playlist';
@@ -92,10 +93,10 @@ export interface HistoryItem {
   ending: Ending;
 }
 
-/** The items of a page of the history, and where the next page starts, if there is one. */
-export interface HistoryPage {
-  items: HistoryItem[];
-  next: HistoryCursor | null;
+/** How many items the queue holds, and how many the history holds. */
+export interface DownloadCounts {
+  queue: number;
+  history: number;
 }
 
 /** What changed: the items of the queue, the progress of those downloading, or the history. */
@@ -113,12 +114,14 @@ export interface Downloads {
   downloaded(plugin: string, keys: readonly string[]): string[];
   /** Writes a text file of the plugin `plugin` in its download folder (`ctx.files.write`). */
   write(plugin: string, path: string, content: string, signal: AbortSignal): Promise<void>;
-  /** The items of the queue, in the order they were queued. */
-  queue(): QueuedItem[];
+  /** At most `limit` items of the queue, in the order they were queued, from the `offset`-th on. */
+  queue(offset: number, limit: number): QueuedItem[];
   /** The progress of the items downloading, in the order they were queued. */
   transfers(): Transfer[];
-  /** A page of at most `limit` items of the history, the last to end first, after `before`, or from the start. */
-  history(before: HistoryCursor | null, limit: number): HistoryPage;
+  /** At most `limit` items of the history, the last to end first, from the `offset`-th on. */
+  history(offset: number, limit: number): HistoryItem[];
+  /** How many items the queue and the history hold. */
+  counts(): DownloadCounts;
   /**
    * Calls `listener` with what changed after every change, the progress of the items downloading at most every 100
    * ms, until the returned function is called.
@@ -241,6 +244,9 @@ export function createDownloads({
 
   stopUnfinished(database, Date.now());
 
+  /** How many items the history holds, counted as items end and are queued again. */
+  let historyCount = countHistory(database);
+
   if (hasItems(database)) {
     // A clearing that fails is tried again at the first access to the root.
     void folders.clear().catch(() => undefined);
@@ -317,6 +323,7 @@ export function createDownloads({
     endItems(database, [entry.id], ending, Date.now());
     entries.splice(entries.indexOf(entry), 1);
     forget(entry);
+    historyCount += 1;
     notify('queue');
     notify('history');
 
@@ -353,6 +360,7 @@ export function createDownloads({
 
     entries.length = kept;
     waiting.forEach(forget);
+    historyCount += waiting.length;
     notify('queue');
     notify('history');
   }
@@ -708,8 +716,8 @@ export function createDownloads({
     },
     downloaded: (plugin, keys) => downloadedKeys(database, plugin, keys),
     write: (plugin, path, content, signal) => folders.write(plugin, path, content, signal),
-    queue: () =>
-      entries.map(({ id, plugin, title, path, thumbnail, transfer }) => ({
+    queue: (offset, limit) =>
+      entries.slice(offset, offset + limit).map(({ id, plugin, title, path, thumbnail, transfer }) => ({
         id,
         plugin,
         ...(title !== undefined && { title }),
@@ -732,11 +740,8 @@ export function createDownloads({
             ]
           : []
       ),
-    history(before, limit) {
-      const page = historyPage(database, before, limit);
-
-      return { items: page.items.map(historyItemOf), next: page.next };
-    },
+    history: (offset, limit) => historyPage(database, offset, limit).map(historyItemOf),
+    counts: () => ({ queue: entries.length, history: historyCount }),
     onChange(listener) {
       listeners.add(listener);
 
@@ -772,6 +777,7 @@ export function createDownloads({
 
       requeueItem(database, id, Date.now());
       add(entryOf(item));
+      historyCount -= 1;
       notify('queue');
       notify('history');
       pump();

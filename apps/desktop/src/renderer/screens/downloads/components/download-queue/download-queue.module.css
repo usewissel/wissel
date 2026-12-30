@@ -16,3 +16,7 @@
 .progress {
   width: 100%;
 }
+
+.more {
+  align-self: center;
+}
