@@ -5,7 +5,7 @@ import { openDatabase } from '../storage';
 
 import {
   downloadedKeys,
-  endItem,
+  endItems,
   hasItems,
   historyPage,
   insertItem,
@@ -75,7 +75,7 @@ describe('the history of downloads', () => {
   ])('ends an item as %j, and reads the ending back', (ending) => {
     const id = queued();
 
-    endItem(database, id, ending, 2000);
+    endItems(database, [id], ending, 2000);
 
     expect(storedItem(database, id)).toMatchObject({ state: ending, endedAt: 2000 });
   });
@@ -83,18 +83,31 @@ describe('the history of downloads', () => {
   it('ends only an item that is queued', () => {
     const id = queued();
 
-    endItem(database, id, FINISHED, 2000);
-    endItem(database, id, { kind: 'cancelled' }, 3000);
+    endItems(database, [id], FINISHED, 2000);
+    endItems(database, [id], { kind: 'cancelled' }, 3000);
 
     expect(storedItem(database, id)).toMatchObject({ state: FINISHED, endedAt: 2000 });
+  });
+
+  it('ends several items at once, those of them that are queued', () => {
+    const [first, over, last, other] = [queued(), queued(), queued(), queued()];
+    const stopped = { kind: 'stopped', reason: 'plugin' } as const;
+
+    endItems(database, [over], FINISHED, 2000);
+    endItems(database, [first, over, last], stopped, 3000);
+
+    expect(storedItem(database, first)).toMatchObject({ state: stopped, endedAt: 3000 });
+    expect(storedItem(database, over)).toMatchObject({ state: FINISHED, endedAt: 2000 });
+    expect(storedItem(database, last)).toMatchObject({ state: stopped, endedAt: 3000 });
+    expect(storedItem(database, other)).toMatchObject({ state: { kind: 'queued' } });
   });
 
   it('queues again an item that did not finish, without how it ended, and no item that finished', () => {
     const failed = queued();
     const finished = queued();
 
-    endItem(database, failed, { kind: 'stopped', reason: 'quit' }, 2000);
-    endItem(database, finished, FINISHED, 2000);
+    endItems(database, [failed], { kind: 'stopped', reason: 'quit' }, 2000);
+    endItems(database, [finished], FINISHED, 2000);
     requeueItem(database, failed, 3000);
     requeueItem(database, finished, 3000);
 
@@ -109,7 +122,7 @@ describe('the history of downloads', () => {
     const waiting = queued();
     const finished = queued();
 
-    endItem(database, finished, FINISHED, 2000);
+    endItems(database, [finished], FINISHED, 2000);
     stopUnfinished(database, 5000);
 
     expect(storedItem(database, waiting)).toMatchObject({ state: { kind: 'stopped', reason: 'quit' }, endedAt: 5000 });
@@ -151,7 +164,7 @@ describe('the history of downloads', () => {
       const endings = [10, 30, 20, 30, 40].map((endedAt) => {
         const id = queued();
 
-        endItem(database, id, { kind: 'cancelled' }, endedAt);
+        endItems(database, [id], { kind: 'cancelled' }, endedAt);
 
         return id;
       });
@@ -171,8 +184,8 @@ describe('the history of downloads', () => {
     });
 
     it('tells no next page after a page that ends the history exactly', () => {
-      endItem(database, queued(), { kind: 'cancelled' }, 10);
-      endItem(database, queued(), { kind: 'cancelled' }, 20);
+      endItems(database, [queued()], { kind: 'cancelled' }, 10);
+      endItems(database, [queued()], { kind: 'cancelled' }, 20);
 
       expect(historyPage(database, null, 2).next).toBeNull();
     });
@@ -180,11 +193,11 @@ describe('the history of downloads', () => {
 
   describe('downloadedKeys', () => {
     it("tells those of the keys that name a finished item of the plugin, in the keys' order", () => {
-      endItem(database, queued({ key: 'a' }), FINISHED, 2000);
-      endItem(database, queued({ key: 'a' }), FINISHED, 2000);
-      endItem(database, queued({ key: 'b' }), { kind: 'cancelled' }, 2000);
+      endItems(database, [queued({ key: 'a' })], FINISHED, 2000);
+      endItems(database, [queued({ key: 'a' })], FINISHED, 2000);
+      endItems(database, [queued({ key: 'b' })], { kind: 'cancelled' }, 2000);
       queued({ key: 'c' });
-      endItem(database, queued({ plugin: 'example.gallery', key: 'd' }), FINISHED, 2000);
+      endItems(database, [queued({ plugin: 'example.gallery', key: 'd' })], FINISHED, 2000);
 
       expect(downloadedKeys(database, PLUGIN, ['d', 'c', 'a', 'b', 'x', 'a'])).toEqual(['a', 'a']);
       expect(downloadedKeys(database, PLUGIN, [])).toEqual([]);

@@ -424,7 +424,7 @@ describe('createTestContext', () => {
       await expect(download(MAX_QUEUED_DOWNLOADS)).rejects.toMatchObject({
         name: 'HostError',
         code: 'too-large',
-        message: expect.stringMatching(/^ctx\.downloads\.enqueue was refused: the queue holds at most 1000/),
+        message: `ctx.downloads.enqueue was refused: the queue holds at most ${MAX_QUEUED_DOWNLOADS} downloads of a plugin that are not over`,
       });
       expect(queueing.downloads).toHaveLength(MAX_QUEUED_DOWNLOADS);
     });

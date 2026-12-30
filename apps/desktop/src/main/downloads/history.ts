@@ -103,8 +103,8 @@ export function insertItem(
   return Number(lastInsertRowid);
 }
 
-/** Ends the queued item `id` as `ending` tells, at `endedAt`. */
-export function endItem(database: DatabaseSync, id: number, ending: Ending, endedAt: number): void {
+/** Ends those of the items `ids` that are queued as `ending` tells, at `endedAt`, in one statement. */
+export function endItems(database: DatabaseSync, ids: readonly number[], ending: Ending, endedAt: number): void {
   const finished = ending.kind === 'finished' ? ending : undefined;
   const outcome =
     ending.kind === 'failed' ? ending.failure : ending.kind === 'stopped' ? { reason: ending.reason } : undefined;
@@ -113,10 +113,10 @@ export function endItem(database: DatabaseSync, id: number, ending: Ending, ende
     .prepare(
       `UPDATE downloads
        SET state = :state, saved_path = :savedPath, size = :size, outcome = :outcome, ended_at = :endedAt
-       WHERE id = :id AND state = 'queued'`
+       WHERE id IN (SELECT value FROM json_each(:ids)) AND state = 'queued'`
     )
     .run({
-      id,
+      ids: JSON.stringify(ids),
       state: ending.kind,
       savedPath: finished?.savedPath ?? null,
       size: finished?.size ?? null,

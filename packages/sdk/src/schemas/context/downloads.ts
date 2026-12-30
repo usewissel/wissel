@@ -8,7 +8,7 @@ import { headersSchema } from './http.js';
  * The most downloads of a plugin the host's queue holds that are not over yet: a plugin that queues one more is
  * refused as `too-large`.
  */
-export const MAX_QUEUED_DOWNLOADS = 1000;
+export const MAX_QUEUED_DOWNLOADS = 10_000;
 
 /** The plugin's own identifier for what it downloads, such as the id the source gives it. */
 export const itemKeySchema = z.string().min(1).max(200);

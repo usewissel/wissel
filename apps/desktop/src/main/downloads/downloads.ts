@@ -13,7 +13,7 @@ import { createDownloadFolders } from './files';
 import type { PartialFile } from './files';
 import {
   downloadedKeys,
-  endItem,
+  endItems,
   hasItems,
   historyPage,
   insertItem,
@@ -227,6 +227,11 @@ export function createDownloads({
 }: DownloadsOptions): Downloads {
   const folders = createDownloadFolders({ root, mark });
   const entries: Entry[] = [];
+  const entriesById = new Map<number, Entry>();
+  /** How many items of each plugin the queue holds, for the plugins it holds any of. */
+  const queuedByPlugin = new Map<string, number>();
+  /** The entries downloading, in the order they started, which is the order they were queued. */
+  const running = new Set<Entry>();
   const listeners = new Set<(part: DownloadsPart) => void>();
   const wantedThumbnails: WantedThumbnail[] = [];
   const thumbnailFetches = new AbortController();
@@ -246,17 +251,53 @@ export function createDownloads({
       return;
     }
 
-    for (const entry of [...entries]) {
-      const sites = plugins.runnable(entry.plugin)?.sites;
+    const ending: Ending = { kind: 'stopped', reason: 'plugin' };
+    const sitesByPlugin = new Map<string, readonly string[] | undefined>();
+    const waiting: Entry[] = [];
+
+    for (const entry of entries) {
+      if (!sitesByPlugin.has(entry.plugin)) {
+        sitesByPlugin.set(entry.plugin, plugins.runnable(entry.plugin)?.sites);
+      }
+
+      const sites = sitesByPlugin.get(entry.plugin);
       const ahead = entry.transfer ? addressesAhead(entry, entry.transfer) : [];
 
-      if (sites === undefined || ahead.some((url) => !sitesAllow(sites, new URL(url).hostname))) {
-        stop(entry, { kind: 'stopped', reason: 'plugin' });
+      if (sites !== undefined && ahead.every((url) => sitesAllow(sites, new URL(url).hostname))) {
+        continue;
+      }
+
+      if (entry.transfer) {
+        entry.transfer.controller.abort(ending);
+      } else {
+        waiting.push(entry);
       }
     }
 
+    endWaiting(waiting, ending);
     pump();
   });
+
+  /** Puts `entry` at the end of the queue. */
+  function add(entry: Entry): void {
+    entries.push(entry);
+    entriesById.set(entry.id, entry);
+    queuedByPlugin.set(entry.plugin, (queuedByPlugin.get(entry.plugin) ?? 0) + 1);
+  }
+
+  /** Lets go of `entry`, which has already been taken out of `entries`. */
+  function forget(entry: Entry): void {
+    const queued = (queuedByPlugin.get(entry.plugin) ?? 0) - 1;
+
+    entriesById.delete(entry.id);
+    running.delete(entry);
+
+    if (queued > 0) {
+      queuedByPlugin.set(entry.plugin, queued);
+    } else {
+      queuedByPlugin.delete(entry.plugin);
+    }
+  }
 
   function notify(part: DownloadsPart): void {
     for (const listener of listeners) {
@@ -273,14 +314,47 @@ export function createDownloads({
 
   /** Ends `entry` as `ending` tells, and takes it out of the queue. */
   function ended(entry: Entry, ending: Ending): void {
-    endItem(database, entry.id, ending, Date.now());
+    endItems(database, [entry.id], ending, Date.now());
     entries.splice(entries.indexOf(entry), 1);
+    forget(entry);
     notify('queue');
     notify('history');
 
     if (entry.transfer) {
       notify('transfers');
     }
+  }
+
+  /**
+   * Ends as `ending` tells the entries `waiting`, none of which is downloading, and takes them out of the queue: in one
+   * statement of the database, and one change of the queue and of the history.
+   */
+  function endWaiting(waiting: readonly Entry[], ending: Ending): void {
+    if (waiting.length === 0) {
+      return;
+    }
+
+    const over = new Set(waiting);
+    let kept = 0;
+
+    endItems(
+      database,
+      waiting.map((entry) => entry.id),
+      ending,
+      Date.now()
+    );
+
+    for (const entry of entries) {
+      if (!over.has(entry)) {
+        entries[kept] = entry;
+        kept += 1;
+      }
+    }
+
+    entries.length = kept;
+    waiting.forEach(forget);
+    notify('queue');
+    notify('history');
   }
 
   /** Ends `entry` as `ending` tells: at once while it waits for its turn, once its download stops while it runs. */
@@ -294,16 +368,13 @@ export function createDownloads({
 
   /** Starts the items waiting for their turn, in their order, while fewer than three are downloading. */
   function pump(): void {
-    let running = entries.filter((entry) => entry.transfer).length;
-
     for (const entry of entries) {
-      if (running >= RUNNING) {
+      if (running.size >= RUNNING) {
         break;
       }
 
       if (!entry.transfer) {
         start(entry);
-        running += 1;
       }
     }
   }
@@ -313,6 +384,7 @@ export function createDownloads({
     const { signal } = transfer.controller;
 
     entry.transfer = transfer;
+    running.add(entry);
     notify('queue');
     notify('transfers');
 
@@ -576,7 +648,7 @@ export function createDownloads({
     await writeFile(join(thumbnails, String(id)), fetched.bytes);
     setThumbnail(database, id, fetched.type);
 
-    const entry = entries.find((candidate) => candidate.id === id);
+    const entry = entriesById.get(id);
 
     if (entry) {
       entry.thumbnail = true;
@@ -598,7 +670,7 @@ export function createDownloads({
         });
       }
 
-      if (entries.filter((entry) => entry.plugin === plugin).length >= MAX_QUEUED_DOWNLOADS) {
+      if ((queuedByPlugin.get(plugin) ?? 0) >= MAX_QUEUED_DOWNLOADS) {
         throw createHostError({
           code: 'too-large',
           message: `ctx.downloads.enqueue was refused: the queue holds at most ${MAX_QUEUED_DOWNLOADS} downloads of a plugin that are not over`,
@@ -616,7 +688,7 @@ export function createDownloads({
         queuedAt: Date.now(),
       });
 
-      entries.push({
+      add({
         id,
         plugin,
         ...(request.title !== undefined && { title: request.title }),
@@ -646,7 +718,7 @@ export function createDownloads({
         downloading: transfer !== undefined,
       })),
     transfers: () =>
-      entries.flatMap(({ id, transfer }) =>
+      [...running].flatMap(({ id, transfer }) =>
         transfer
           ? [
               {
@@ -673,7 +745,7 @@ export function createDownloads({
       };
     },
     cancel(id) {
-      const entry = entries.find((candidate) => candidate.id === id);
+      const entry = entriesById.get(id);
 
       if (entry) {
         stop(entry, { kind: 'cancelled' });
@@ -699,7 +771,7 @@ export function createDownloads({
       }
 
       requeueItem(database, id, Date.now());
-      entries.push(entryOf(item));
+      add(entryOf(item));
       notify('queue');
       notify('history');
       pump();

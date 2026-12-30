@@ -385,6 +385,29 @@ describe('createDownloads', () => {
 
       await vi.waitFor(() => expect(calls).toHaveLength(3));
     });
+
+    it('takes downloads of a plugin again once its items are over, cancelled or stopped', async () => {
+      const downloads = create();
+      const fill = () => {
+        for (let index = 0; index < MAX_QUEUED_DOWNLOADS; index++) {
+          downloads.enqueue(PLUGIN, file(`${index}`));
+        }
+      };
+
+      fill();
+      downloads.cancel(MAX_QUEUED_DOWNLOADS);
+      downloads.enqueue(PLUGIN, file('in place of the one cancelled'));
+
+      expect(refusal(() => downloads.enqueue(PLUGIN, file('one more')))).toMatchObject({ code: 'too-large' });
+
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+      changePlugins(() => sites.delete(PLUGIN));
+      changePlugins(() => sites.set(PLUGIN, ['archive.org']));
+      await vi.waitFor(() => expect(downloads.queue()).toEqual([]));
+      fill();
+
+      expect(refusal(() => downloads.enqueue(PLUGIN, file('one more')))).toMatchObject({ code: 'too-large' });
+    });
   });
 
   describe('how an item ends', () => {
@@ -548,6 +571,28 @@ describe('createDownloads', () => {
         { id: 4, ending: { kind: 'stopped', reason: 'plugin' } },
       ]);
       expect(calls).toHaveLength(3);
+    });
+
+    it('ends the waiting items of a plugin that may no longer run in one change of the queue and the history', async () => {
+      const downloads = create();
+
+      for (const name of ['a', 'b', 'c', 'd', 'e', 'f']) {
+        downloads.enqueue(PLUGIN, file(name));
+      }
+
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+      changes.length = 0;
+      changePlugins(() => sites.delete(PLUGIN));
+
+      expect(changes).toEqual(['queue', 'history']);
+      expect(downloads.queue().map((item) => item.id)).toEqual([1, 2, 3]);
+      expect(downloads.history(null, 10).items.map(({ id, ending }) => ({ id, ending }))).toEqual([
+        { id: 6, ending: { kind: 'stopped', reason: 'plugin' } },
+        { id: 5, ending: { kind: 'stopped', reason: 'plugin' } },
+        { id: 4, ending: { kind: 'stopped', reason: 'plugin' } },
+      ]);
+
+      await vi.waitFor(() => expect(downloads.queue()).toEqual([]));
     });
 
     it('keeps downloading when its plugin is read again or updated with the same sites', async () => {

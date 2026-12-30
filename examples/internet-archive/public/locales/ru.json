@@ -13,5 +13,5 @@
   "errors.empty": "В элементе нет файлов, которые можно сохранить",
   "errors.status": "Internet Archive ответил {status}",
   "errors.network": "Не удалось связаться с Internet Archive: {reason}",
-  "errors.queueFull": "Очередь берёт не больше 1000 загрузок одного плагина за раз: поставлено {queued} из {count} файлов"
+  "errors.queueFull": "Очередь пока не берёт больше загрузок этого плагина: поставлено {queued} из {count} файлов"
 }
