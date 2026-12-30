@@ -3,6 +3,7 @@ import { Button, Heading, Text } from '@urapps/ui';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
+import type { CallResult } from '../../../../../shared/ipc/contract';
 import { DOWNLOADS_PAGE } from '../../../../../shared/ipc/downloads';
 import type { HistoryItem } from '../../../../../shared/ipc/downloads';
 import { downloadThumbnailUrl } from '../../../../../shared/ipc/media';
@@ -42,12 +43,25 @@ const NO_SPACE = 'ENOSPC';
 export function DownloadHistory() {
   const { t } = useTranslation();
   const headingId = useId();
-  const { count, changes } = useHostStore((state) => state.history);
+  const { count, retryable, changes } = useHostStore((state) => state.history);
   const plugins = useHostStore((state) => state.plugins);
   const queued = useHostStore((state) => state.queue.count);
   const [pages, setPages] = useState(1);
+  const [retried, setRetried] = useState<CallResult<'downloads:retry-all'> | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
   const shown = Math.min(count, pages * DOWNLOADS_PAGE);
   const { rows, error } = useListPages(askHistoryPage, changes, 0, shown);
+
+  async function retryAll() {
+    setRetried(null);
+    setFailure(null);
+
+    try {
+      setRetried(await client.invoke('downloads:retry-all', undefined));
+    } catch (cause) {
+      setFailure(failureMessage(cause));
+    }
+  }
 
   if (count === 0) {
     return queued === 0 ? <Text color="secondary">{t('downloads.empty')}</Text> : null;
@@ -55,12 +69,34 @@ export function DownloadHistory() {
 
   return (
     <section className={classes.history} aria-labelledby={headingId}>
-      <Heading id={headingId} tag="h2" size="xs">
-        {t('downloads.history.label')}
-      </Heading>
+      <header className={classes.header}>
+        <Heading id={headingId} tag="h2" size="xs">
+          {t('downloads.history.label')}
+        </Heading>
+        {retryable > 0 && (
+          <Button
+            size="s"
+            variant="outlined"
+            color="secondary"
+            aria-label={t('downloads.history.retryAllLabel', { count: retryable })}
+            onClick={() => void retryAll()}>
+            {t('downloads.history.retryAll', { count: retryable })}
+          </Button>
+        )}
+      </header>
+      {retried !== null && (
+        <Text size="s" color={retried.left > 0 ? 'warning' : 'secondary'}>
+          {retried.left > 0 ? t('downloads.history.retriedLeft', retried) : t('downloads.history.retried', retried)}
+        </Text>
+      )}
       {error !== null && (
         <Text size="s" color="danger">
           {t('downloads.failed', { message: error })}
+        </Text>
+      )}
+      {failure !== null && (
+        <Text size="s" color="danger">
+          {t('downloads.failed', { message: failure })}
         </Text>
       )}
       <ul className={classes.items}>
@@ -126,8 +162,14 @@ function HistoryRow({ item, plugin, runnable }: HistoryRowProps) {
     setNotice(null);
 
     try {
-      if ((await client.invoke('downloads:retry', { id: item.id })) === 'unavailable') {
+      const outcome = await client.invoke('downloads:retry', { id: item.id });
+
+      if (outcome === 'unavailable') {
         setNotice({ text: t('downloads.history.unavailable', { name: plugin }), color: 'warning' });
+      }
+
+      if (outcome === 'full') {
+        setNotice({ text: t('downloads.history.full', { name: plugin }), color: 'warning' });
       }
     } catch (cause) {
       setNotice({ text: t('downloads.failed', { message: failureMessage(cause) }), color: 'danger' });

@@ -44,16 +44,17 @@ describe('mirrorDownloads', () => {
         signIns: [],
         queue: { count: 0, changes: 0 },
         transfers: [],
-        history: { count: 0, changes: 0 },
+        history: { count: 0, retryable: 0, changes: 0 },
       },
       (change) => changes.push(change)
     );
-    const state = { counts: { queue: 0, history: 0 }, transfers: [] as Transfer[] };
+    const state = { counts: { queue: 0, history: 0 }, retryable: 0, transfers: [] as Transfer[] };
     let announce: (part: DownloadsPart) => void = () => undefined;
 
     mirrorDownloads(mirror, {
       counts: () => state.counts,
       transfers: () => state.transfers,
+      retryable: () => state.retryable,
       onChange(listener) {
         announce = listener;
 
@@ -84,7 +85,7 @@ describe('mirrorDownloads', () => {
     expect(changes).toEqual([
       { slice: 'queue', revision: 1, value: { count: 0, changes: 1 } },
       { slice: 'transfers', revision: 2, value: [transfer] },
-      { slice: 'history', revision: 3, value: { count: 1, changes: 1 } },
+      { slice: 'history', revision: 3, value: { count: 1, retryable: 0, changes: 1 } },
     ]);
   });
 
@@ -99,8 +100,25 @@ describe('mirrorDownloads', () => {
     vi.advanceTimersByTime(100);
 
     expect(changes).toEqual([
-      { slice: 'history', revision: 1, value: { count: 0, changes: 1 } },
-      { slice: 'history', revision: 2, value: { count: 2, changes: 2 } },
+      { slice: 'history', revision: 1, value: { count: 0, retryable: 0, changes: 1 } },
+      { slice: 'history', revision: 2, value: { count: 2, retryable: 0, changes: 2 } },
+    ]);
+  });
+
+  it('sends the history with how many of its items may be retried, counting no change when only that changed', () => {
+    const { changes, state, announce } = mirrored();
+
+    state.counts = { queue: 0, history: 3 };
+    state.retryable = 2;
+    announce('history');
+    vi.advanceTimersByTime(100);
+    state.retryable = 0;
+    announce('retryable');
+    vi.advanceTimersByTime(100);
+
+    expect(changes).toEqual([
+      { slice: 'history', revision: 1, value: { count: 3, retryable: 2, changes: 1 } },
+      { slice: 'history', revision: 2, value: { count: 3, retryable: 0, changes: 1 } },
     ]);
   });
 
@@ -130,7 +148,9 @@ function setUp(file: string | null = FILE, found = true) {
     queue: vi.fn(() => queuePage),
     history: vi.fn(() => historyPage),
     cancel: vi.fn(),
+    cancelAll: vi.fn(),
     retry: vi.fn(() => 'unavailable' as const),
+    retryAll: vi.fn(() => ({ queued: 5, left: 2 })),
     file: vi.fn(() => file ?? undefined),
   };
   const reveal = vi.fn(() => Promise.resolve(found));
@@ -176,6 +196,16 @@ describe('handleDownloadCalls', () => {
     expect(service.retry).toHaveBeenCalledWith(4);
   });
 
+  it('cancels every item, and retries every item, telling how many were queued and how many were left', () => {
+    const { service, invoke } = setUp();
+
+    invoke('downloads:cancel-all');
+
+    expect(invoke('downloads:retry-all')).toEqual({ queued: 5, left: 2 });
+    expect(service.cancelAll).toHaveBeenCalledOnce();
+    expect(service.retryAll).toHaveBeenCalledOnce();
+  });
+
   it('shows the saved file of a finished item, and tells when it is no longer there', async () => {
     const shown = setUp();
 
@@ -203,14 +233,23 @@ describe('handleDownloadCalls', () => {
     ['downloads:queue', 'a page below the first', { page: -1 }],
     ['downloads:queue', 'a page that is not whole', { page: 0.5 }],
     ['downloads:history', 'a page of its own size', { page: 0, limit: 1000 }],
+    ['downloads:retry-all', 'an argument', { plugin: 'example.archive' }],
+    ['downloads:cancel-all', 'an argument', { id: 1 }],
   ])('refuses %s with %s', (channel, _case, args) => {
     const { service, reveal, invoke } = setUp();
 
     expect(() => invoke(channel, args)).toThrow(new RegExp(`^Refused ${channel}: `));
     expect(
-      [service.queue, service.history, service.cancel, service.retry, service.file, reveal].flatMap(
-        ({ mock }) => mock.calls
-      )
+      [
+        service.queue,
+        service.history,
+        service.cancel,
+        service.cancelAll,
+        service.retry,
+        service.retryAll,
+        service.file,
+        reveal,
+      ].flatMap(({ mock }) => mock.calls)
     ).toEqual([]);
   });
 });

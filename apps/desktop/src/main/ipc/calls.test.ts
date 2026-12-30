@@ -15,7 +15,7 @@ const snapshot = {
   signIns: { revision: 0, value: [] },
   queue: { revision: 0, value: { count: 0, changes: 0 } },
   transfers: { revision: 0, value: [] },
-  history: { revision: 0, value: { count: 0, changes: 0 } },
+  history: { revision: 0, value: { count: 0, retryable: 0, changes: 0 } },
 };
 
 function registerSnapshot() {

@@ -39,10 +39,11 @@ const queueSchema = z.object({ count: countSchema, changes: countSchema });
 const transfersSchema = z.array(transferSchema);
 
 /**
- * How many items the history of downloads holds, and a number that grows whenever the history changes, at which the
+ * How many items the history of downloads holds; how many of them retrying every item would queue again, those that
+ * failed or stopped of the plugins that may run now; and a number that grows whenever the history changes, at which the
  * interface asks for the pages it shows again.
  */
-const historySchema = z.object({ count: countSchema, changes: countSchema });
+const historySchema = z.object({ count: countSchema, retryable: countSchema, changes: countSchema });
 
 /** The state of the main process that the interface mirrors, by slice, each with the revision of its last change. */
 const stateSnapshotSchema = z.object({
@@ -138,11 +139,22 @@ export const calls = {
   'downloads:history': { args: downloadsPageSchema, result: historyPageSchema },
   /** Cancels the item of the download queue; an item no longer in the queue is let be. */
   'downloads:cancel': { args: downloadItemSchema, result: z.void() },
+  /** Cancels every item of the download queue. */
+  'downloads:cancel-all': { args: z.undefined(), result: z.void() },
   /**
-   * Queues again from the start the item that failed, was cancelled or stopped, if its plugin may run now; `unavailable`
-   * if it may not.
+   * Queues again from the start the item that failed, was cancelled or stopped, if its plugin may run now and the queue
+   * takes one more item of it; `unavailable` if its plugin may not run, `full` if the queue holds the most of its items.
    */
-  'downloads:retry': { args: downloadItemSchema, result: z.enum(['queued', 'unavailable']) },
+  'downloads:retry': { args: downloadItemSchema, result: z.enum(['queued', 'unavailable', 'full']) },
+  /**
+   * Queues again from the start the items that failed or stopped of every plugin that may run now, as many of each
+   * plugin's as the queue takes, in the order they were first queued: how many were queued, and how many the queue did
+   * not take.
+   */
+  'downloads:retry-all': {
+    args: z.undefined(),
+    result: z.object({ queued: countSchema, left: countSchema }),
+  },
   /** Shows the saved file of the finished item in the system's file manager; `missing` if it is no longer there. */
   'downloads:reveal': { args: downloadItemSchema, result: z.enum(['shown', 'missing']) },
   /**

@@ -5,12 +5,14 @@ import { openDatabase } from '../storage';
 
 import {
   countHistory,
+  countsToRetry,
   downloadedKeys,
   endItems,
   hasItems,
   historyPage,
   insertItem,
-  requeueItem,
+  itemsToRetry,
+  requeueItems,
   setThumbnail,
   stopUnfinished,
   storedItem,
@@ -109,14 +111,52 @@ describe('the history of downloads', () => {
 
     endItems(database, [failed], { kind: 'stopped', reason: 'quit' }, 2000);
     endItems(database, [finished], FINISHED, 2000);
-    requeueItem(database, failed, 3000);
-    requeueItem(database, finished, 3000);
+    requeueItems(database, [failed, finished], 3000);
 
     expect(storedItem(database, failed)).toEqual(
       expect.objectContaining({ state: { kind: 'queued' }, queuedAt: 3000 })
     );
     expect(storedItem(database, failed)).not.toHaveProperty('endedAt');
     expect(storedItem(database, finished)).toMatchObject({ state: FINISHED, queuedAt: 1000 });
+  });
+
+  describe('the items to retry', () => {
+    const failure: Ending = { kind: 'failed', failure: { kind: 'network', message: 'net::ERR_FAILED' } };
+    const stopped: Ending = { kind: 'stopped', reason: 'quit' };
+
+    it('counts the items of each plugin that failed or stopped, and not those cancelled, finished or queued', () => {
+      endItems(database, [queued(), queued()], failure, 2000);
+      endItems(database, [queued()], stopped, 2000);
+      endItems(database, [queued()], { kind: 'cancelled' }, 2000);
+      endItems(database, [queued()], FINISHED, 2000);
+      queued();
+      endItems(database, [queued({ plugin: 'example.gallery' })], stopped, 2000);
+
+      expect(countsToRetry(database)).toEqual(
+        new Map([
+          [PLUGIN, 3],
+          ['example.gallery', 1],
+        ])
+      );
+    });
+
+    it('gives the items of a plugin that failed or stopped, in the order they were first queued, at most so many', () => {
+      const [first, cancelled, second, other, third] = [
+        queued(),
+        queued(),
+        queued(),
+        queued({ plugin: 'example.gallery' }),
+        queued(),
+      ];
+
+      endItems(database, [third], stopped, 2000);
+      endItems(database, [first, second, other], failure, 3000);
+      endItems(database, [cancelled], { kind: 'cancelled' }, 3000);
+
+      expect(itemsToRetry(database, PLUGIN, 10).map((item) => item.id)).toEqual([first, second, third]);
+      expect(itemsToRetry(database, PLUGIN, 2)).toEqual([storedItem(database, first), storedItem(database, second)]);
+      expect(itemsToRetry(database, 'example.gallery', 10).map((item) => item.id)).toEqual([other]);
+    });
   });
 
   it('stops every item not over yet as the app quit, and leaves those over', () => {

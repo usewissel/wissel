@@ -14,7 +14,8 @@ import { openDatabase } from '../storage';
 
 import { createDownloads } from './downloads';
 import type { DownloadImage, Downloads, DownloadsOptions, DownloadsPart, StreamSink } from './downloads';
-import { insertItem } from './history';
+import { endItems, insertItem } from './history';
+import type { Ending } from './history';
 
 const PLUGIN = 'example.archive';
 
@@ -628,7 +629,7 @@ describe('createDownloads', () => {
       changes.length = 0;
       changePlugins(() => sites.delete(PLUGIN));
 
-      expect(changes).toEqual(['queue', 'history']);
+      expect(changes).toEqual(['queue', 'history', 'retryable']);
       expect(downloads.queue(0, 10).map((item) => item.id)).toEqual([1, 2, 3]);
       expect(downloads.history(0, 10).map(({ id, ending }) => ({ id, ending }))).toEqual([
         { id: 6, ending: { kind: 'stopped', reason: 'plugin' } },
@@ -715,6 +716,110 @@ describe('createDownloads', () => {
 
       expect(() => downloads.retry(1)).toThrow('The download item 1 finished');
       expect(() => downloads.retry(2)).toThrow('There is no download item 2');
+    });
+  });
+
+  describe('every item at once', () => {
+    const failed: Ending = { kind: 'failed', failure: { kind: 'network', message: 'net::ERR_FAILED' } };
+
+    /** Keeps an item of `plugin` from its site, numbered in the order it was kept, that ended as `ending`. */
+    function ended(plugin: string, ending: Ending): number {
+      const id = insertItem(database, {
+        plugin,
+        streams: [{ url: `https://${plugin === OTHER ? 'gallery.example' : 'archive.org'}/kept` }],
+        path: 'kept',
+        folder: join(base, 'Wissel', plugin),
+        queuedAt: 1,
+      });
+
+      endItems(database, [id], ending, 2);
+
+      return id;
+    }
+
+    it('retries the items that failed or stopped of plugins that may run, at the end of the queue in the order they were first queued, in one change', () => {
+      const first = ended(PLUGIN, failed);
+
+      ended(PLUGIN, { kind: 'cancelled' });
+
+      const second = ended(OTHER, { kind: 'stopped', reason: 'quit' });
+
+      ended(PLUGIN, { kind: 'finished', savedPath: 'kept', size: 1 });
+
+      const third = ended(PLUGIN, { kind: 'stopped', reason: 'plugin' });
+
+      ended('example.gone', failed);
+
+      const downloads = create();
+
+      expect(downloads.retryable()).toBe(3);
+
+      downloads.enqueue(PLUGIN, file('a'));
+      changes.length = 0;
+
+      expect(downloads.retryAll()).toEqual({ queued: 3, left: 0 });
+      expect(downloads.queue(0, 10).map(({ id }) => id)).toEqual([7, first, second, third]);
+      expect(changes.filter((part) => part === 'history')).toEqual(['history']);
+      expect(downloads.counts()).toEqual({ queue: 4, history: 3 });
+      expect(downloads.retryable()).toBe(0);
+      expect(
+        downloads
+          .history(0, 10)
+          .map(({ ending }) => ending.kind)
+          .sort()
+      ).toEqual(['cancelled', 'failed', 'finished']);
+    });
+
+    it('retries as many items of a plugin as the queue takes, and tells how many it left', () => {
+      const [first, second, third] = [ended(PLUGIN, failed), ended(PLUGIN, failed), ended(PLUGIN, failed)];
+      const other = ended(OTHER, failed);
+      const downloads = create();
+
+      for (let index = 0; index < MAX_QUEUED_DOWNLOADS - 1; index++) {
+        downloads.enqueue(PLUGIN, file(`${index}`));
+      }
+
+      expect(downloads.retryAll()).toEqual({ queued: 2, left: 2 });
+      expect(downloads.queue(MAX_QUEUED_DOWNLOADS - 1, 10).map(({ id }) => id)).toEqual([first, other]);
+      expect(downloads.retry(second)).toBe('full');
+      expect(downloads.retryable()).toBe(2);
+      expect(downloads.history(0, 10).map(({ id }) => id)).toEqual([third, second]);
+    });
+
+    it('cancels every item, those waiting in one change and those downloading as their downloads stop', async () => {
+      const downloads = create();
+
+      for (const name of ['a', 'b', 'c', 'd', 'e']) {
+        downloads.enqueue(PLUGIN, file(name));
+      }
+
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+      changes.length = 0;
+      downloads.cancelAll();
+
+      expect(changes).toEqual(['queue', 'history']);
+      expect(calls.map((call) => call.signal.aborted)).toEqual([true, true, true]);
+
+      await vi.waitFor(() => expect(downloads.counts()).toEqual({ queue: 0, history: 5 }));
+
+      expect(downloads.history(0, 10).map(({ ending }) => ending)).toEqual(Array(5).fill({ kind: 'cancelled' }));
+      expect(downloads.retryAll()).toEqual({ queued: 0, left: 0 });
+      expect(calls).toHaveLength(3);
+    });
+
+    it('counts the items that may be retried of the plugins that may run, and tells when the plugins change', () => {
+      ended(PLUGIN, failed);
+      ended(OTHER, { kind: 'stopped', reason: 'plugin' });
+
+      const downloads = create();
+
+      expect(downloads.retryable()).toBe(2);
+
+      changes.length = 0;
+      changePlugins(() => sites.delete(OTHER));
+
+      expect(downloads.retryable()).toBe(1);
+      expect(changes).toEqual(['retryable']);
     });
   });
 

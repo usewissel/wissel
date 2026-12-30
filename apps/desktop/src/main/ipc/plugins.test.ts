@@ -51,7 +51,7 @@ describe('mirrorPlugins', () => {
         signIns: [],
         queue: { count: 0, changes: 0 },
         transfers: [],
-        history: { count: 0, changes: 0 },
+        history: { count: 0, retryable: 0, changes: 0 },
       },
       (change) => changes.push(change)
     );

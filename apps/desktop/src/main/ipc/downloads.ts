@@ -12,9 +12,13 @@ const SEND_INTERVAL = 100;
 /**
  * Keeps the slices `queue`, `transfers` and `history` of `mirror` in step with `downloads`, sending them together at
  * most every 100 ms, as they are then: a change to the queue or to the history sends its count with one more change
- * counted, and a change to the progress of the items downloading sends it whole.
+ * counted, a change to the progress of the items downloading sends it whole, and a change to which items may be
+ * retried sends the history with what it counts of them and no change counted.
  */
-export function mirrorDownloads(mirror: Mirror, downloads: Pick<Downloads, 'counts' | 'transfers' | 'onChange'>): void {
+export function mirrorDownloads(
+  mirror: Mirror,
+  downloads: Pick<Downloads, 'counts' | 'transfers' | 'retryable' | 'onChange'>
+): void {
   const changed = new Set<DownloadsPart>();
   let queueChanges = 0;
   let historyChanges = 0;
@@ -36,7 +40,10 @@ export function mirrorDownloads(mirror: Mirror, downloads: Pick<Downloads, 'coun
 
     if (changed.has('history')) {
       historyChanges += 1;
-      mirror.set('history', { count: counts.history, changes: historyChanges });
+    }
+
+    if (changed.has('history') || changed.has('retryable')) {
+      mirror.set('history', { count: counts.history, retryable: downloads.retryable(), changes: historyChanges });
     }
 
     changed.clear();
@@ -56,7 +63,7 @@ export function mirrorDownloads(mirror: Mirror, downloads: Pick<Downloads, 'coun
 export function handleDownloadCalls(
   ipcMain: Pick<IpcMain, 'handle'>,
   isHostFrame: (frame: WebFrameMain | null) => boolean,
-  downloads: Pick<Downloads, 'queue' | 'history' | 'cancel' | 'retry' | 'file'>,
+  downloads: Pick<Downloads, 'queue' | 'history' | 'cancel' | 'cancelAll' | 'retry' | 'retryAll' | 'file'>,
   reveal: (file: string) => Promise<boolean>
 ): void {
   handleCall(ipcMain, 'downloads:queue', isHostFrame, ({ page }) =>
@@ -66,7 +73,9 @@ export function handleDownloadCalls(
     downloads.history(page * DOWNLOADS_PAGE, DOWNLOADS_PAGE)
   );
   handleCall(ipcMain, 'downloads:cancel', isHostFrame, ({ id }) => downloads.cancel(id));
+  handleCall(ipcMain, 'downloads:cancel-all', isHostFrame, () => downloads.cancelAll());
   handleCall(ipcMain, 'downloads:retry', isHostFrame, ({ id }) => downloads.retry(id));
+  handleCall(ipcMain, 'downloads:retry-all', isHostFrame, () => downloads.retryAll());
   handleCall(ipcMain, 'downloads:reveal', isHostFrame, async ({ id }) => {
     const file = downloads.file(id);
 

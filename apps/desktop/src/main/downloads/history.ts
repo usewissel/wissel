@@ -113,14 +113,36 @@ export function endItems(database: DatabaseSync, ids: readonly number[], ending:
     });
 }
 
-/** Queues again, at `queuedAt`, the item `id`, which failed, was cancelled or stopped. */
-export function requeueItem(database: DatabaseSync, id: number, queuedAt: number): void {
+/** Queues again, at `queuedAt`, those of the items `ids` that failed, were cancelled or stopped, in one statement. */
+export function requeueItems(database: DatabaseSync, ids: readonly number[], queuedAt: number): void {
   database
     .prepare(
       `UPDATE downloads SET state = 'queued', outcome = NULL, ended_at = NULL, queued_at = :queuedAt
-       WHERE id = :id AND state IN ('failed', 'cancelled', 'stopped')`
+       WHERE id IN (SELECT value FROM json_each(:ids)) AND state IN ('failed', 'cancelled', 'stopped')`
     )
-    .run({ id, queuedAt });
+    .run({ ids: JSON.stringify(ids), queuedAt });
+}
+
+/** How many items of each plugin failed or stopped, for the plugins that have any. */
+export function countsToRetry(database: DatabaseSync): Map<string, number> {
+  const rows = database
+    .prepare(
+      `SELECT plugin_id, count(*) AS count FROM downloads WHERE state IN ('failed', 'stopped') GROUP BY plugin_id`
+    )
+    .all() as { plugin_id: string; count: number }[];
+
+  return new Map(rows.map((row) => [row.plugin_id, row.count]));
+}
+
+/** At most `limit` items of the plugin `plugin` that failed or stopped, in the order they were first queued. */
+export function itemsToRetry(database: DatabaseSync, plugin: string, limit: number): StoredItem[] {
+  const rows = database
+    .prepare(
+      `SELECT * FROM downloads WHERE plugin_id = :plugin AND state IN ('failed', 'stopped') ORDER BY id LIMIT :limit`
+    )
+    .all({ plugin, limit }) as unknown as ItemRow[];
+
+  return rows.map(itemOf);
 }
 
 /** Stops every item not over yet, as the app quit before it was, at `endedAt`. */

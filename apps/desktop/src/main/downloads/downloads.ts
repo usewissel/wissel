@@ -13,12 +13,14 @@ import { createDownloadFolders } from './files';
 import type { PartialFile } from './files';
 import {
   countHistory,
+  countsToRetry,
   downloadedKeys,
   endItems,
   hasItems,
   historyPage,
   insertItem,
-  requeueItem,
+  itemsToRetry,
+  requeueItems,
   setThumbnail,
   stopUnfinished,
   storedItem,
@@ -99,8 +101,17 @@ export interface DownloadCounts {
   history: number;
 }
 
-/** What changed: the items of the queue, the progress of those downloading, or the history. */
-export type DownloadsPart = 'queue' | 'transfers' | 'history';
+/** How many items retrying every item queued again, and how many of those it would retry the queue did not take. */
+export interface RetriedItems {
+  queued: number;
+  left: number;
+}
+
+/**
+ * What changed: the items of the queue, the progress of those downloading, the history, or which items of the history
+ * may be retried, as plugins come to run or no longer may.
+ */
+export type DownloadsPart = 'queue' | 'transfers' | 'history' | 'retryable';
 
 /** The host's download queue, its history, and the files plugins write. */
 export interface Downloads {
@@ -129,11 +140,22 @@ export interface Downloads {
   onChange(listener: (part: DownloadsPart) => void): () => void;
   /** Cancels the item `id` of the queue; an item no longer in the queue is let be. */
   cancel(id: number): void;
+  /** Cancels every item of the queue: those waiting at once, in one change, those downloading as their downloads stop. */
+  cancelAll(): void;
   /**
-   * Queues again from the start the item `id`, which failed, was cancelled or stopped, if its plugin may run now;
-   * `unavailable` if it may not. An item already queued again is let be. Throws for an item that finished, or none.
+   * Queues again from the start the item `id`, which failed, was cancelled or stopped, if its plugin may run now and the
+   * queue takes one more item of it: `unavailable` if its plugin may not run, `full` if the queue holds the most items of
+   * the plugin it holds. An item already queued again is let be. Throws for an item that finished, or none.
    */
-  retry(id: number): 'queued' | 'unavailable';
+  retry(id: number): 'queued' | 'unavailable' | 'full';
+  /**
+   * Queues again from the start the items that failed or stopped of every plugin that may run now, as many of each
+   * plugin's as the queue takes, at the end of the queue in the order they were first queued: in one statement of the
+   * database and one change. Those cancelled are let be.
+   */
+  retryAll(): RetriedItems;
+  /** How many items of the history may be retried all at once now: those that failed or stopped, of plugins that may run. */
+  retryable(): number;
   /** The absolute path the item `id` was saved at, if it finished. */
   file(id: number): string | undefined;
   /** The thumbnail kept for the item `id`, if it has one and its file is still there. */
@@ -281,6 +303,7 @@ export function createDownloads({
     }
 
     endWaiting(waiting, ending);
+    notify('retryable');
     pump();
   });
 
@@ -756,6 +779,18 @@ export function createDownloads({
         stop(entry, { kind: 'cancelled' });
       }
     },
+    cancelAll() {
+      const ending: Ending = { kind: 'cancelled' };
+
+      for (const entry of running) {
+        entry.transfer?.controller.abort(ending);
+      }
+
+      endWaiting(
+        entries.filter((entry) => !entry.transfer),
+        ending
+      );
+    },
     retry(id) {
       const item = storedItem(database, id);
 
@@ -775,7 +810,11 @@ export function createDownloads({
         return 'unavailable';
       }
 
-      requeueItem(database, id, Date.now());
+      if ((queuedByPlugin.get(item.plugin) ?? 0) >= MAX_QUEUED_DOWNLOADS) {
+        return 'full';
+      }
+
+      requeueItems(database, [id], Date.now());
       add(entryOf(item));
       historyCount -= 1;
       notify('queue');
@@ -783,6 +822,50 @@ export function createDownloads({
       pump();
 
       return 'queued';
+    },
+    retryAll() {
+      const retried: StoredItem[] = [];
+      let left = 0;
+
+      for (const [plugin, count] of countsToRetry(database)) {
+        if (plugins.runnable(plugin)) {
+          const room = MAX_QUEUED_DOWNLOADS - (queuedByPlugin.get(plugin) ?? 0);
+          const items = room > 0 ? itemsToRetry(database, plugin, room) : [];
+
+          for (const item of items) {
+            retried.push(item);
+          }
+
+          left += count - items.length;
+        }
+      }
+
+      if (retried.length > 0) {
+        retried.sort((first, second) => first.id - second.id);
+        requeueItems(
+          database,
+          retried.map((item) => item.id),
+          Date.now()
+        );
+        retried.forEach((item) => add(entryOf(item)));
+        historyCount -= retried.length;
+        notify('queue');
+        notify('history');
+        pump();
+      }
+
+      return { queued: retried.length, left };
+    },
+    retryable() {
+      let count = 0;
+
+      for (const [plugin, items] of countsToRetry(database)) {
+        if (plugins.runnable(plugin)) {
+          count += items;
+        }
+      }
+
+      return count;
     },
     file(id) {
       const item = storedItem(database, id);

@@ -7,6 +7,7 @@ export type {
   DownloadsPart,
   HistoryItem,
   QueuedItem,
+  RetriedItems,
   StreamHead,
   StreamSink,
   Transfer,

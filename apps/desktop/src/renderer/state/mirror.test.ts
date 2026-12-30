@@ -31,7 +31,7 @@ function snapshotAt(revision: number, value = app): StateSnapshot {
     signIns: { revision, value: [] },
     queue: { revision, value: { count: 0, changes: 0 } },
     transfers: { revision, value: [] },
-    history: { revision, value: { count: 0, changes: 0 } },
+    history: { revision, value: { count: 0, retryable: 0, changes: 0 } },
   };
 }
 
@@ -75,7 +75,7 @@ describe('connectMirror', () => {
       signIns: [],
       queue: { count: 0, changes: 0 },
       transfers: [],
-      history: { count: 0, changes: 0 },
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 
@@ -107,7 +107,7 @@ describe('connectMirror', () => {
       signIns: [],
       queue: { count: 0, changes: 0 },
       transfers: [],
-      history: { count: 0, changes: 0 },
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 
@@ -127,7 +127,7 @@ describe('connectMirror', () => {
       signIns: [],
       queue: { count: 0, changes: 0 },
       transfers: [],
-      history: { count: 0, changes: 0 },
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 
@@ -150,7 +150,7 @@ describe('connectMirror', () => {
       signIns: [],
       queue: { count: 0, changes: 0 },
       transfers: [],
-      history: { count: 0, changes: 0 },
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 
@@ -173,7 +173,7 @@ describe('connectMirror', () => {
       signIns: [],
       queue: { count: 0, changes: 0 },
       transfers: [],
-      history: { count: 0, changes: 0 },
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 
@@ -195,7 +195,7 @@ describe('connectMirror', () => {
       signIns: [],
       queue: { count: 0, changes: 0 },
       transfers: [],
-      history: { count: 0, changes: 0 },
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 });

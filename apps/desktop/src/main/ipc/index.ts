@@ -48,7 +48,7 @@ export function registerIpc({ plugins, matching, runtime, picker, downloads, set
       signIns: signIn.requests(),
       queue: { count: counts.queue, changes: 0 },
       transfers: downloads.transfers(),
-      history: { count: counts.history, changes: 0 },
+      history: { count: counts.history, retryable: downloads.retryable(), changes: 0 },
     },
     (change) => hostWebContents()?.send('state:changed', change)
   );

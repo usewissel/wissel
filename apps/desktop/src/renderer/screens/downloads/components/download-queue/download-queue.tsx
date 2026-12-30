@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { Button, Heading, Text } from '@urapps/ui';
+import { Button, Heading, Modal, Text } from '@urapps/ui';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
@@ -20,7 +20,8 @@ const askQueuePage = (page: number) => client.invoke('downloads:queue', { page }
 
 /**
  * The items of the download queue, in the order they were queued, a page at a time: those downloading with how far
- * they have got, the others waiting for their turn, each of which can be cancelled. Nothing while the queue is empty.
+ * they have got, the others waiting for their turn, each of which can be cancelled, and all of which can be cancelled
+ * at once once the user confirms it. Nothing while the queue is empty.
  */
 export function DownloadQueue() {
   const { t } = useTranslation();
@@ -29,8 +30,20 @@ export function DownloadQueue() {
   const transfers = useHostStore((state) => state.transfers);
   const plugins = useHostStore((state) => state.plugins);
   const [pages, setPages] = useState(1);
+  const [confirming, setConfirming] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const shown = Math.min(count, pages * DOWNLOADS_PAGE);
   const { rows, error } = useListPages(askQueuePage, changes, 0, shown);
+
+  async function cancelAll() {
+    setFailure(null);
+
+    try {
+      await client.invoke('downloads:cancel-all', undefined);
+    } catch (cause) {
+      setFailure(failureMessage(cause));
+    }
+  }
 
   if (count === 0) {
     return null;
@@ -38,12 +51,22 @@ export function DownloadQueue() {
 
   return (
     <section className={classes.queue} aria-labelledby={headingId}>
-      <Heading id={headingId} tag="h2" size="xs">
-        {t('downloads.queue.label')}
-      </Heading>
+      <header className={classes.header}>
+        <Heading id={headingId} tag="h2" size="xs">
+          {t('downloads.queue.label')}
+        </Heading>
+        <Button size="s" variant="ghost" color="secondary" onClick={() => setConfirming(true)}>
+          {t('downloads.queue.cancelAll')}
+        </Button>
+      </header>
       {error !== null && (
         <Text size="s" color="danger">
           {t('downloads.failed', { message: error })}
+        </Text>
+      )}
+      {failure !== null && (
+        <Text size="s" color="danger">
+          {t('downloads.failed', { message: failure })}
         </Text>
       )}
       <ul className={classes.items}>
@@ -69,7 +92,47 @@ export function DownloadQueue() {
           {t('downloads.queue.more')}
         </Button>
       )}
+      {confirming && (
+        <CancelAll
+          count={count}
+          onClose={() => setConfirming(false)}
+          onCancelAll={() => {
+            setConfirming(false);
+            void cancelAll();
+          }}
+        />
+      )}
     </section>
+  );
+}
+
+interface CancelAllProps {
+  /** How many items the queue holds. */
+  count: number;
+  onClose: () => void;
+  onCancelAll: () => void;
+}
+
+/** A dialog that asks the user to confirm cancelling every item of the queue, telling what becomes of them. */
+function CancelAll({ count, onClose, onCancelAll }: CancelAllProps) {
+  const { t } = useTranslation();
+  const headingId = useId();
+
+  return (
+    <Modal className={classes.dialog} size="s" aria-labelledby={headingId} onClose={onClose}>
+      <Heading id={headingId} tag="h2" size="s">
+        {t('downloads.queue.cancelling.title')}
+      </Heading>
+      <Text size="s">{t('downloads.queue.cancelling.text', { count })}</Text>
+      <footer className={classes.footer}>
+        <Button variant="ghost" color="secondary" onClick={onClose}>
+          {t('downloads.queue.cancelling.keep')}
+        </Button>
+        <Button color="danger" onClick={onCancelAll}>
+          {t('downloads.queue.cancelling.confirm')}
+        </Button>
+      </footer>
+    </Modal>
   );
 }
 
