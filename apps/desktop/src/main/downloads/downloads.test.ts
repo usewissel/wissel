@@ -1367,29 +1367,37 @@ describe('createDownloads', () => {
       await vi.waitFor(async () => expect(await partialNames()).toEqual([]));
     });
 
-    it('ends every item that names a cover it could not have with why, asking once, and asks again for them retried', async () => {
+    it('saves without the cover every item that names one it could not have, asking once, each telling why', async () => {
       const downloads = create();
+      const tags = { title: 'A track' };
 
-      downloads.enqueue(PLUGIN, file('1.mp3', { cover: COVER }));
-      downloads.enqueue(PLUGIN, file('2.mp3', { cover: COVER }));
+      downloads.enqueue(PLUGIN, file('1.mp3', { key: '1', tags, cover: COVER }));
+      downloads.enqueue(PLUGIN, file('2.mp3', { key: '2', tags, cover: COVER }));
       (await coverCallFor(COVER)).respond({ kind: 'status', status: 404 });
 
-      const failure = {
-        kind: 'cover',
+      for (const [index, name] of ['1.mp3', '2.mp3'].entries()) {
+        await (await callFor(`https://archive.org/${name}`)).respond({ pieces: ['mp3'] });
+
+        const assembly = await assemblyAt(index);
+
+        expect(assembly.assembly.tags).toEqual(tags);
+        expect(assembly.assembly).not.toHaveProperty('cover');
+
+        await assembly.finish('a track');
+      }
+
+      const coverFailure = {
         reason: 'status',
         status: 404,
         message: 'The cover https://archive.org/cover.jpg answered with the status 404',
       };
 
       expect(await historyOnceDone(downloads)).toEqual([
-        { path: '2.mp3', ending: { kind: 'failed', failure } },
-        { path: '1.mp3', ending: { kind: 'failed', failure } },
+        { path: '2.mp3', ending: { kind: 'finished', savedPath: '2.mp3', size: 7, coverFailure } },
+        { path: '1.mp3', ending: { kind: 'finished', savedPath: '1.mp3', size: 7, coverFailure } },
       ]);
-      expect(calls).toEqual([]);
       expect(coverCalls).toHaveLength(1);
-
-      expect(downloads.retryAll()).toEqual({ queued: 2, left: 0 });
-      await vi.waitFor(() => expect(coverCalls).toHaveLength(2));
+      expect(downloads.downloaded(PLUGIN, ['1', '2'])).toEqual(['1', '2']);
     });
 
     it.each([
@@ -1399,36 +1407,124 @@ describe('createDownloads', () => {
         'too-large',
         'The cover https://archive.org/cover.jpg is larger than 16 MiB, or than 8192 pixels a side',
       ],
-    ] as const)('fails an item whose cover is %j as %s', async (answer, reason, message) => {
-      const downloads = create();
+    ] as const)(
+      'saves the one plain stream of an item with no tags as it comes once its cover is %j, telling %s',
+      async (answer, reason, message) => {
+        const downloads = create();
 
-      downloads.enqueue(PLUGIN, file('Track.mp3', { cover: COVER }));
-      (await coverCallFor(COVER)).respond(answer);
+        downloads.enqueue(PLUGIN, file('Track.mp3', { cover: COVER }));
+        (await coverCallFor(COVER)).respond(answer);
+        await (await callFor('https://archive.org/Track.mp3')).respond({ pieces: ['mp3 as it comes'] });
 
-      expect(await historyOnceDone(downloads)).toEqual([
-        { path: 'Track.mp3', ending: { kind: 'failed', failure: { kind: 'cover', reason, message } } },
-      ]);
-    });
+        expect(await historyOnceDone(downloads)).toEqual([
+          {
+            path: 'Track.mp3',
+            ending: { kind: 'finished', savedPath: 'Track.mp3', size: 15, coverFailure: { reason, message } },
+          },
+        ]);
+        expect(assemblies).toEqual([]);
+        expect(await readFile(join(base, 'Wissel', PLUGIN, 'Track.mp3'), 'utf8')).toBe('mp3 as it comes');
+      }
+    );
 
     it.each(['forbidden', 'network'] as const)(
-      'fails an item whose request for the cover is refused or fails on the way as %s',
+      'saves an item without its cover once the request for it is refused or fails on the way as %s',
       async (code) => {
         const downloads = create();
 
         downloads.enqueue(PLUGIN, file('Track.mp3', { cover: COVER }));
         (await coverCallFor(COVER)).fail(createHostError({ code, message: 'A request for a cover was refused' }));
+        await (await callFor('https://archive.org/Track.mp3')).respond({ pieces: ['mp3'] });
 
         expect(await historyOnceDone(downloads)).toEqual([
           {
             path: 'Track.mp3',
             ending: {
-              kind: 'failed',
-              failure: { kind: 'cover', reason: code, message: 'A request for a cover was refused' },
+              kind: 'finished',
+              savedPath: 'Track.mp3',
+              size: 3,
+              coverFailure: { reason: code, message: 'A request for a cover was refused' },
             },
           },
         ]);
       }
     );
+
+    it('puts the streams of an item together without its cover once that could not be had', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, { ...videoAndAudio('Films/film.m4a'), cover: COVER });
+      (await coverCallFor(COVER)).respond({ kind: 'type' });
+      await (await callFor('https://archive.org/video')).respond({ pieces: ['vid'] });
+      await (await callFor('https://archive.org/audio')).respond({ pieces: ['aud'] });
+
+      const assembly = await assemblyOnce();
+
+      expect(assembly.assembly.inputs).toHaveLength(2);
+      expect(assembly.assembly).not.toHaveProperty('cover');
+
+      await assembly.finish('a film');
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'Films/film.m4a',
+          ending: {
+            kind: 'finished',
+            savedPath: 'Films/film.m4a',
+            size: 6,
+            coverFailure: {
+              reason: 'type',
+              message: 'The cover https://archive.org/cover.jpg is not a JPEG or PNG image',
+            },
+          },
+        },
+      ]);
+    });
+
+    it("fails an item whose cover cannot be kept on the disk, with the system's code, before any request of its stream", async () => {
+      const downloads = create();
+
+      await writeFile(join(base, 'Wissel'), 'a file where the root should be');
+      downloads.enqueue(PLUGIN, file('Track.mp3', { cover: COVER }));
+      (await coverCallFor(COVER)).respond(JPEG_COVER);
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'Track.mp3',
+          ending: { kind: 'failed', failure: { kind: 'file', message: expect.any(String), code: expect.any(String) } },
+        },
+      ]);
+      expect(calls).toEqual([]);
+    });
+
+    it('retries an item the history holds as failed for its cover, asking for the cover again', async () => {
+      const id = insertItem(database, {
+        plugin: PLUGIN,
+        streams: [{ url: 'https://archive.org/Track.mp3' }],
+        path: 'Track.mp3',
+        folder: join(base, 'Wissel', PLUGIN),
+        cover: COVER,
+        queuedAt: 1,
+      });
+      const failure = {
+        kind: 'cover',
+        reason: 'status',
+        status: 404,
+        message: 'The cover https://archive.org/cover.jpg answered with the status 404',
+      } as const;
+
+      endItems(database, [id], { kind: 'failed', failure }, 2);
+
+      const downloads = create();
+
+      expect(downloads.history(0, 10)).toMatchObject([{ id, ending: { kind: 'failed', failure } }]);
+      expect(downloads.retry(id)).toBe('queued');
+
+      (await coverCallFor(COVER)).respond(JPEG_COVER);
+      await (await callFor('https://archive.org/Track.mp3')).respond();
+
+      expect((await assemblyOnce()).assembly.cover).toMatchObject({ width: 300, height: 300 });
+    });
 
     it('stops fetching a cover once no item of the queue names it, and not before', async () => {
       const downloads = create();

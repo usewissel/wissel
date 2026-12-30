@@ -19,6 +19,9 @@ import classes from './download-history.module.css';
 
 type Failure = Extract<HistoryItem['ending'], { kind: 'failed' }>['failure'];
 
+/** Why the cover of an item could not be had: one that finished without it, or one the history holds as failed. */
+type CoverFailure = Pick<Extract<Failure, { kind: 'cover' }>, 'reason' | 'status' | 'message'>;
+
 /** The words of each reason the playlist of an HLS stream is not one Wissel downloads. */
 const PLAYLIST_PROBLEMS = {
   master: 'downloads.history.failed.playlist.master',
@@ -30,12 +33,12 @@ const PLAYLIST_PROBLEMS = {
 
 /** The words of each reason the cover of a download could not be had. */
 const COVER_PROBLEMS = {
-  forbidden: 'downloads.history.failed.cover.forbidden',
-  network: 'downloads.history.failed.cover.network',
-  status: 'downloads.history.failed.cover.status',
-  'too-large': 'downloads.history.failed.cover.tooLarge',
-  type: 'downloads.history.failed.cover.type',
-} as const satisfies Record<Extract<Failure, { kind: 'cover' }>['reason'], string>;
+  forbidden: 'downloads.history.cover.forbidden',
+  network: 'downloads.history.cover.network',
+  status: 'downloads.history.cover.status',
+  'too-large': 'downloads.history.cover.tooLarge',
+  type: 'downloads.history.cover.type',
+} as const satisfies Record<CoverFailure['reason'], string>;
 
 /** Asks the main process for the page `page` of the history. */
 const askHistoryPage = (page: number) => client.invoke('downloads:history', { page });
@@ -110,14 +113,15 @@ interface HistoryRowProps {
 
 /**
  * An item of the history: how it ended, and below it the word about the last command the user gave on it, or else what
- * the main process told of its failure, whole in a tooltip.
+ * the main process told of its failure, whole in a tooltip, or that it was saved without its cover, and why, with what
+ * the main process told of it in a tooltip.
  */
 function HistoryRow({ item, plugin, runnable, notice, onNotice }: HistoryRowProps) {
   const { t, i18n } = useTranslation();
   const title = itemTitle(item);
   const { ending } = item;
   const words = endingWords(ending, plugin, t, i18n.language);
-  const detail = failureDetail(ending);
+  const detail = endingDetail(ending, plugin, t);
 
   async function reveal() {
     onNotice(null);
@@ -186,25 +190,32 @@ function HistoryRow({ item, plugin, runnable, notice, onNotice }: HistoryRowProp
           {notice.text}
         </Text>
       ) : detail !== undefined ? (
-        <WholeInTooltip text={detail} />
+        <WholeInTooltip {...detail} />
       ) : undefined}
     </DownloadRow>
   );
 }
 
-/** A text that may not fit its line, shown whole in a tooltip while the pointer rests on it. */
-function WholeInTooltip({ text }: { text: string }) {
+/** A line below how an item ended: its text, in its color, and what the tooltip on it tells. */
+interface Detail {
+  text: string;
+  color: TextColor;
+  tooltip: string;
+}
+
+/** A text that may not fit its line, with a tooltip, the text whole or more of it, while the pointer rests on it. */
+function WholeInTooltip({ text, color, tooltip }: Detail) {
   const anchorRef = useRef<HTMLSpanElement>(null);
 
   return (
     <>
       <span ref={anchorRef}>
-        <Text tag="span" size="xs" color="secondary">
+        <Text tag="span" size="xs" color={color}>
           {text}
         </Text>
       </span>
       <Tooltip anchor={anchorRef} size="s" placement="top">
-        {text}
+        {tooltip}
       </Tooltip>
     </>
   );
@@ -241,8 +252,20 @@ function endingWords(
   return { text: failureText(ending.failure, plugin, t), color: 'danger' };
 }
 
-/** What the main process told of the failure of an item that failed, where it says more than the words of the failure. */
-function failureDetail(ending: HistoryItem['ending']): string | undefined {
+/**
+ * The line below how an item ended, if it has one: that an item that finished was saved without its cover, and why,
+ * with what the main process told of it in the tooltip; or what the main process told of the failure of an item that
+ * failed, where it says more than the words of the failure.
+ */
+function endingDetail(ending: HistoryItem['ending'], plugin: string, t: TFunction): Detail | undefined {
+  if (ending.kind === 'finished' && ending.coverFailure) {
+    return {
+      text: t('downloads.history.noCover', { reason: coverWords(ending.coverFailure, plugin, t) }),
+      color: 'warning',
+      tooltip: ending.coverFailure.message,
+    };
+  }
+
   if (ending.kind !== 'failed') {
     return undefined;
   }
@@ -253,7 +276,12 @@ function failureDetail(ending: HistoryItem['ending']): string | undefined {
     (failure.kind === 'cover' && failure.reason === 'status') ||
     (failure.kind === 'file' && failure.code === NO_SPACE)
     ? undefined
-    : failure.message;
+    : { text: failure.message, color: 'secondary', tooltip: failure.message };
+}
+
+/** Why the cover of a download could not be had, in words. */
+function coverWords(failure: CoverFailure, plugin: string, t: TFunction): string {
+  return t(COVER_PROBLEMS[failure.reason], { status: failure.status, name: plugin });
 }
 
 /** What went wrong with a download that failed, in words. */
@@ -279,7 +307,7 @@ function failureText(failure: Failure, plugin: string, t: TFunction): string {
   }
 
   if (failure.kind === 'cover') {
-    return t(COVER_PROBLEMS[failure.reason], { status: failure.status, name: plugin });
+    return coverWords(failure, plugin, t);
   }
 
   if (failure.kind === 'ffmpeg') {

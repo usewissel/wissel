@@ -13,29 +13,40 @@ export type ThumbnailType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/we
  */
 export type CoverProblem = 'forbidden' | 'network' | 'status' | 'too-large' | 'type';
 
+/** Why the cover of a download item could not be had, with the status the site answered with, if that is why. */
+export interface CoverFailure {
+  reason: CoverProblem;
+  status?: number;
+  message: string;
+}
+
 /**
  * Why a download item failed, and what happened, as the host tells it: its request was refused as outside the plugin's
  * sites (`forbidden`) or failed on the way (`network`); the site answered with a status the download does not take
  * (`status`); the file could not be written or saved (`file`), with the system's code for why, if it gave one; the
- * playlist of an HLS stream is not one the host downloads (`playlist`), and why; its cover could not be had (`cover`),
- * and why, with the status the site answered with, if that is why; or its streams could not be put together
- * (`ffmpeg`), as ffmpeg was not there to run or failed.
+ * playlist of an HLS stream is not one the host downloads (`playlist`), and why; or its streams could not be put
+ * together (`ffmpeg`), as ffmpeg was not there to run or failed. The history may also hold items that failed as their
+ * cover could not be had (`cover`), and why, which the host does not end an item with: it saves such an item without
+ * its cover.
  */
 export type Failure =
   | { kind: 'forbidden' | 'network'; message: string }
   | { kind: 'status'; status: number; message: string }
   | { kind: 'file'; message: string; code?: string }
   | { kind: 'playlist'; reason: PlaylistProblem; message: string }
-  | { kind: 'cover'; reason: CoverProblem; status?: number; message: string }
+  | ({ kind: 'cover' } & CoverFailure)
   | { kind: 'ffmpeg'; reason: 'missing' | 'failed'; message: string };
 
 /** Why a download item stopped: its plugin could no longer run, or the app quit while it was not over. */
 export type StopReason = 'plugin' | 'quit';
 
-/** Where a download item stands as the database keeps it: queued until it is over, then how it ended. */
+/**
+ * Where a download item stands as the database keeps it: queued until it is over, then how it ended; one that finished
+ * without the cover it named tells why it could not be had.
+ */
 export type ItemState =
   | { kind: 'queued' }
-  | { kind: 'finished'; savedPath: string; size: number }
+  | { kind: 'finished'; savedPath: string; size: number; coverFailure?: CoverFailure }
   | { kind: 'failed'; failure: Failure }
   | { kind: 'cancelled' }
   | { kind: 'stopped'; reason: StopReason };
@@ -78,6 +89,7 @@ interface ItemRow {
   size: number | null;
   state: 'queued' | 'finished' | 'failed' | 'cancelled' | 'stopped';
   outcome: string | null;
+  cover_failure: string | null;
   thumbnail: ThumbnailType | null;
   queued_at: number;
   ended_at: number | null;
@@ -117,7 +129,8 @@ export function endItems(database: DatabaseSync, ids: readonly number[], ending:
   database
     .prepare(
       `UPDATE downloads
-       SET state = :state, saved_path = :savedPath, size = :size, outcome = :outcome, ended_at = :endedAt
+       SET state = :state, saved_path = :savedPath, size = :size, outcome = :outcome, cover_failure = :coverFailure,
+         ended_at = :endedAt
        WHERE id IN (SELECT value FROM json_each(:ids)) AND state = 'queued'`
     )
     .run({
@@ -126,6 +139,7 @@ export function endItems(database: DatabaseSync, ids: readonly number[], ending:
       savedPath: finished?.savedPath ?? null,
       size: finished?.size ?? null,
       outcome: outcome === undefined ? null : JSON.stringify(outcome),
+      coverFailure: finished?.coverFailure === undefined ? null : JSON.stringify(finished.coverFailure),
       endedAt,
     });
 }
@@ -245,7 +259,12 @@ function itemOf(row: ItemRow): StoredItem {
 
 function stateOf(row: ItemRow): ItemState {
   if (row.state === 'finished') {
-    return { kind: 'finished', savedPath: row.saved_path as string, size: row.size as number };
+    return {
+      kind: 'finished',
+      savedPath: row.saved_path as string,
+      size: row.size as number,
+      ...(row.cover_failure !== null && { coverFailure: JSON.parse(row.cover_failure) as CoverFailure }),
+    };
   }
 
   if (row.state === 'failed') {
