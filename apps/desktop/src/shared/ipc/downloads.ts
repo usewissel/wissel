@@ -11,8 +11,10 @@ const itemIdSchema = z.number().int().positive();
  * plugin's sites (`forbidden`) or failed on the way (`network`); the site answered with a status the download does not
  * take (`status`); the file could not be written or saved (`file`), with the system's code for why, if it gave one; the
  * playlist of an HLS stream is not one the host downloads (`playlist`): a master playlist, a live one, one encrypted
- * otherwise than the host decrypts, one it cannot read, or one too large; or its streams could not be put together
- * (`ffmpeg`), as ffmpeg was not there to run or failed.
+ * otherwise than the host decrypts, one it cannot read, or one too large; its cover could not be had (`cover`): its
+ * request was refused or failed on the way, the site answered with a status other than a success, which it tells, its
+ * body or a side is larger than the host takes, or it is no JPEG or PNG image; or its streams could not be put
+ * together (`ffmpeg`), as ffmpeg was not there to run or failed.
  */
 const failureSchema = z.union([
   z.object({ kind: z.enum(['forbidden', 'network']), message: z.string() }),
@@ -21,6 +23,12 @@ const failureSchema = z.union([
   z.object({
     kind: z.literal('playlist'),
     reason: z.enum(['master', 'live', 'encrypted', 'invalid', 'too-large']),
+    message: z.string(),
+  }),
+  z.object({
+    kind: z.literal('cover'),
+    reason: z.enum(['forbidden', 'network', 'status', 'too-large', 'type']),
+    status: z.number().optional(),
     message: z.string(),
   }),
   z.object({ kind: z.literal('ffmpeg'), reason: z.enum(['missing', 'failed']), message: z.string() }),

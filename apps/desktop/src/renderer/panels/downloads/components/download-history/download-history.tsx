@@ -28,6 +28,15 @@ const PLAYLIST_PROBLEMS = {
   'too-large': 'downloads.history.failed.playlist.tooLarge',
 } as const satisfies Record<Extract<Failure, { kind: 'playlist' }>['reason'], string>;
 
+/** The words of each reason the cover of a download could not be had. */
+const COVER_PROBLEMS = {
+  forbidden: 'downloads.history.failed.cover.forbidden',
+  network: 'downloads.history.failed.cover.network',
+  status: 'downloads.history.failed.cover.status',
+  'too-large': 'downloads.history.failed.cover.tooLarge',
+  type: 'downloads.history.failed.cover.type',
+} as const satisfies Record<Extract<Failure, { kind: 'cover' }>['reason'], string>;
+
 /** Asks the main process for the page `page` of the history. */
 const askHistoryPage = (page: number) => client.invoke('downloads:history', { page });
 
@@ -240,7 +249,9 @@ function failureDetail(ending: HistoryItem['ending']): string | undefined {
 
   const { failure } = ending;
 
-  return failure.kind === 'status' || (failure.kind === 'file' && failure.code === NO_SPACE)
+  return failure.kind === 'status' ||
+    (failure.kind === 'cover' && failure.reason === 'status') ||
+    (failure.kind === 'file' && failure.code === NO_SPACE)
     ? undefined
     : failure.message;
 }
@@ -265,6 +276,10 @@ function failureText(failure: Failure, plugin: string, t: TFunction): string {
 
   if (failure.kind === 'playlist') {
     return t(PLAYLIST_PROBLEMS[failure.reason]);
+  }
+
+  if (failure.kind === 'cover') {
+    return t(COVER_PROBLEMS[failure.reason], { status: failure.status, name: plugin });
   }
 
   if (failure.kind === 'ffmpeg') {

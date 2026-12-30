@@ -13,7 +13,15 @@ import type { Assembly } from '../postprocess';
 import { openDatabase } from '../storage';
 
 import { createDownloads } from './downloads';
-import type { DownloadImage, Downloads, DownloadsOptions, DownloadsPart, EmptiedQueue, StreamSink } from './downloads';
+import type {
+  DownloadImage,
+  Downloads,
+  DownloadsOptions,
+  DownloadsPart,
+  EmptiedQueue,
+  FetchedCover,
+  StreamSink,
+} from './downloads';
 import { endItems, insertItem } from './history';
 import type { Ending } from './history';
 
@@ -45,9 +53,30 @@ interface AssemblyCall {
   fail(error: Error): void;
 }
 
+/** A request of a cover in a plugin's session, played by the test. */
+interface CoverCall {
+  plugin: string;
+  url: string;
+  signal: AbortSignal;
+  respond(cover: FetchedCover): void;
+  fail(error: Error): void;
+}
+
+/** The cover of a JPEG image, 300 pixels a side, that the tests answer with. */
+const JPEG_COVER: FetchedCover = {
+  kind: 'image',
+  bytes: encoder.encode('a cover'),
+  type: 'image/jpeg',
+  width: 300,
+  height: 300,
+};
+
+const COVER = 'https://archive.org/cover.jpg';
+
 let base: string;
 let database: DatabaseSync;
 let calls: StreamCall[];
+let coverCalls: CoverCall[];
 let sites: Map<string, readonly string[]>;
 let pluginListeners: (() => void)[];
 let images: Map<string, DownloadImage>;
@@ -86,6 +115,7 @@ beforeEach(async () => {
   base = await mkdtemp(join(tmpdir(), 'wissel-queue-'));
   database = openDatabase(':memory:');
   calls = [];
+  coverCalls = [];
   sites = new Map([
     [PLUGIN, ['archive.org']],
     [OTHER, ['gallery.example']],
@@ -146,7 +176,7 @@ function streamInto(into: StreamCall[]): DownloadsOptions['stream'] {
 /** The queue, recording what it does in the records of the test that creates it. */
 function create(): Downloads {
   const [markedHere, callsHere, imageRequestsHere, heldImagesHere] = [marked, calls, imageRequests, heldImages];
-  const [assembliesHere, ffmpegMissingHere] = [assemblies, ffmpegMissing];
+  const [assembliesHere, ffmpegMissingHere, coverCallsHere] = [assemblies, ffmpegMissing, coverCalls];
   const downloads = createDownloads({
     database,
     plugins,
@@ -165,6 +195,13 @@ function create(): Downloads {
         ? new Promise((resolve) => heldImagesHere.set(url, resolve))
         : Promise.resolve(images.get(url));
     },
+    cover: (plugin, url, signal) =>
+      new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('The request was cancelled', 'AbortError')), {
+          once: true,
+        });
+        coverCallsHere.push({ plugin, url, signal, respond: resolve, fail: reject });
+      }),
     postprocess: {
       ready: () =>
         ffmpegMissingHere
@@ -245,6 +282,32 @@ function callFor(url: string): Promise<StreamCall> {
     }
 
     return call;
+  });
+}
+
+/** The request of the cover at `url`, once the queue makes it. */
+function coverCallFor(url: string): Promise<CoverCall> {
+  return vi.waitFor(() => {
+    const call = coverCalls.find((candidate) => candidate.url === url);
+
+    if (!call) {
+      throw new Error(`No request of the cover ${url} yet`);
+    }
+
+    return call;
+  });
+}
+
+/** The putting together of the `index`-th item to have its streams put together, once ffmpeg is asked for it. */
+function assemblyAt(index: number): Promise<AssemblyCall> {
+  return vi.waitFor(() => {
+    const assembly = assemblies.at(index);
+
+    if (!assembly) {
+      throw new Error(`Nothing is put together as the ${index}-th yet`);
+    }
+
+    return assembly;
   });
 }
 
@@ -394,6 +457,19 @@ describe('createDownloads', () => {
       downloads.retry(1);
 
       expect(downloads.counts()).toEqual({ queue: 1, history: 5 });
+    });
+
+    it("refuses a cover outside the plugin's sites as forbidden", () => {
+      const downloads = create();
+
+      expect(
+        refusal(() => downloads.enqueue(PLUGIN, file('x.mp3', { cover: 'https://example.com/x.jpg' })))
+      ).toMatchObject({
+        name: 'HostError',
+        code: 'forbidden',
+        message: 'ctx.downloads.enqueue was refused: https://example.com/x.jpg is not on a site the plugin declares',
+      });
+      expect(downloads.counts().queue).toBe(0);
     });
 
     it("refuses a stream outside the plugin's sites as forbidden", () => {
@@ -1134,6 +1210,70 @@ describe('createDownloads', () => {
       ]);
     });
 
+    it('puts the one stream of an item with tags through ffmpeg, which writes them into the result', async () => {
+      const downloads = create();
+      const folder = join(base, 'Wissel', '.partial', '1');
+      const tags = { title: 'Ворон', artist: 'Edgar Allan Poe', track: { number: 3, total: 12 } };
+
+      downloads.enqueue(PLUGIN, file('Album/03 The Raven.mp3', { tags }));
+      await (await callFor('https://archive.org/Album/03 The Raven.mp3')).respond({ pieces: ['mp3'] });
+
+      const assembly = await assemblyOnce();
+
+      expect(assembly.assembly).toEqual({
+        inputs: [join(folder, '0')],
+        output: join(folder, 'result'),
+        container: '.mp3',
+        tags,
+      });
+      expect(await readFile(join(folder, '0'), 'utf8')).toBe('mp3');
+
+      await assembly.finish('a tagged track');
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'Album/03 The Raven.mp3',
+          ending: { kind: 'finished', savedPath: 'Album/03 The Raven.mp3', size: 14 },
+        },
+      ]);
+      expect(await readFile(join(base, 'Wissel', PLUGIN, 'Album', '03 The Raven.mp3'), 'utf8')).toBe('a tagged track');
+    });
+
+    it('looks for ffmpeg before it requests the stream of an item with tags', async () => {
+      ffmpegMissing = true;
+
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('Track.mp3', { tags: { title: 'A track' } }));
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'Track.mp3',
+          ending: {
+            kind: 'failed',
+            failure: { kind: 'ffmpeg', reason: 'missing', message: 'ffmpeg is not at /app/ffmpeg' },
+          },
+        },
+      ]);
+      expect(calls).toEqual([]);
+    });
+
+    it('retries an item with the tags it was queued with', async () => {
+      const tags = { title: 'A track', date: '1845' };
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('Track.mp3', { tags }));
+      (await callFor('https://archive.org/Track.mp3')).fail(createHostError({ code: 'network', message: 'broke off' }));
+      await historyOnceDone(downloads);
+      calls.length = 0;
+
+      expect(downloads.retry(1)).toBe('queued');
+
+      await (await callFor('https://archive.org/Track.mp3')).respond();
+
+      expect((await assemblyOnce()).assembly.tags).toEqual(tags);
+    });
+
     it('retries an item from the start, downloading every stream again', async () => {
       const downloads = create();
 
@@ -1152,6 +1292,176 @@ describe('createDownloads', () => {
       expect(await historyOnceDone(downloads)).toEqual([
         { path: 'Films/film.mkv', ending: { kind: 'finished', savedPath: 'Films/film.mkv', size: 6 } },
       ]);
+    });
+  });
+
+  describe('covers', () => {
+    it("fetches the cover of an item in its plugin's session before its stream, and deletes its file once it is over", async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('Track.mp3', { tags: { title: 'A track' }, cover: COVER }));
+
+      const coverCall = await coverCallFor(COVER);
+
+      expect(coverCall.plugin).toBe(PLUGIN);
+      expect(calls).toEqual([]);
+
+      coverCall.respond(JPEG_COVER);
+      await (await callFor('https://archive.org/Track.mp3')).respond({ pieces: ['mp3'] });
+
+      const assembly = await assemblyOnce();
+      const { cover } = assembly.assembly;
+
+      expect(cover).toEqual({
+        path: expect.stringMatching(/\/Wissel\/\.partial\/cover-[0-9a-f-]+\.jpg$/),
+        width: 300,
+        height: 300,
+      });
+      expect(assembly.assembly.tags).toEqual({ title: 'A track' });
+      expect(await readFile(cover?.path as string, 'utf8')).toBe('a cover');
+
+      await assembly.finish('a track with a cover');
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: 'Track.mp3', ending: { kind: 'finished', savedPath: 'Track.mp3', size: 20 } },
+      ]);
+      await vi.waitFor(async () => expect(await partialNames()).toEqual([]));
+    });
+
+    it('names the file of a PNG cover as one', async () => {
+      create().enqueue(PLUGIN, file('Track.m4a', { cover: COVER }));
+      (await coverCallFor(COVER)).respond({ ...JPEG_COVER, type: 'image/png' });
+      await (await callFor('https://archive.org/Track.m4a')).respond();
+
+      expect((await assemblyOnce()).assembly.cover?.path).toMatch(/\.png$/);
+    });
+
+    it('fetches a cover once for every item of its plugin that names it while the queue holds them', async () => {
+      const downloads = create();
+
+      for (let index = 0; index < 5; index++) {
+        downloads.enqueue(PLUGIN, file(`${index}.mp3`, { cover: COVER }));
+      }
+
+      downloads.enqueue(OTHER, {
+        streams: [{ url: 'https://gallery.example/x.mp3' }],
+        path: 'x.mp3',
+        cover: 'https://gallery.example/cover.jpg',
+      });
+
+      (await coverCallFor(COVER)).respond(JPEG_COVER);
+
+      for (let index = 0; index < 5; index++) {
+        await (await callFor(`https://archive.org/${index}.mp3`)).respond();
+        await (await assemblyAt(index)).finish('a track');
+      }
+
+      await vi.waitFor(() => expect(downloads.counts().history).toBe(5));
+      await coverCallFor('https://gallery.example/cover.jpg');
+
+      expect(coverCalls.map(({ plugin, url }) => ({ plugin, url }))).toEqual([
+        { plugin: PLUGIN, url: COVER },
+        { plugin: OTHER, url: 'https://gallery.example/cover.jpg' },
+      ]);
+      expect(new Set(assemblies.slice(0, 5).map(({ assembly }) => assembly.cover?.path)).size).toBe(1);
+      await vi.waitFor(async () => expect(await partialNames()).toEqual([]));
+    });
+
+    it('ends every item that names a cover it could not have with why, asking once, and asks again for them retried', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('1.mp3', { cover: COVER }));
+      downloads.enqueue(PLUGIN, file('2.mp3', { cover: COVER }));
+      (await coverCallFor(COVER)).respond({ kind: 'status', status: 404 });
+
+      const failure = {
+        kind: 'cover',
+        reason: 'status',
+        status: 404,
+        message: 'The cover https://archive.org/cover.jpg answered with the status 404',
+      };
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: '2.mp3', ending: { kind: 'failed', failure } },
+        { path: '1.mp3', ending: { kind: 'failed', failure } },
+      ]);
+      expect(calls).toEqual([]);
+      expect(coverCalls).toHaveLength(1);
+
+      expect(downloads.retryAll()).toEqual({ queued: 2, left: 0 });
+      await vi.waitFor(() => expect(coverCalls).toHaveLength(2));
+    });
+
+    it.each([
+      [{ kind: 'type' }, 'type', 'The cover https://archive.org/cover.jpg is not a JPEG or PNG image'],
+      [
+        { kind: 'too-large' },
+        'too-large',
+        'The cover https://archive.org/cover.jpg is larger than 16 MiB, or than 8192 pixels a side',
+      ],
+    ] as const)('fails an item whose cover is %j as %s', async (answer, reason, message) => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('Track.mp3', { cover: COVER }));
+      (await coverCallFor(COVER)).respond(answer);
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: 'Track.mp3', ending: { kind: 'failed', failure: { kind: 'cover', reason, message } } },
+      ]);
+    });
+
+    it.each(['forbidden', 'network'] as const)(
+      'fails an item whose request for the cover is refused or fails on the way as %s',
+      async (code) => {
+        const downloads = create();
+
+        downloads.enqueue(PLUGIN, file('Track.mp3', { cover: COVER }));
+        (await coverCallFor(COVER)).fail(createHostError({ code, message: 'A request for a cover was refused' }));
+
+        expect(await historyOnceDone(downloads)).toEqual([
+          {
+            path: 'Track.mp3',
+            ending: {
+              kind: 'failed',
+              failure: { kind: 'cover', reason: code, message: 'A request for a cover was refused' },
+            },
+          },
+        ]);
+      }
+    );
+
+    it('stops fetching a cover once no item of the queue names it, and not before', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('1.mp3', { cover: COVER }));
+      downloads.enqueue(PLUGIN, file('2.mp3', { cover: COVER }));
+
+      const coverCall = await coverCallFor(COVER);
+
+      downloads.cancel(1);
+      await vi.waitFor(() => expect(downloads.counts().queue).toBe(1));
+
+      expect(coverCall.signal.aborted).toBe(false);
+
+      downloads.cancel(2);
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        { path: '2.mp3', ending: { kind: 'cancelled' } },
+        { path: '1.mp3', ending: { kind: 'cancelled' } },
+      ]);
+      expect(coverCall.signal.aborted).toBe(true);
+    });
+
+    it('stops fetching a cover as the app quits', async () => {
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('Track.mp3', { cover: COVER }));
+
+      const coverCall = await coverCallFor(COVER);
+
+      downloads.close();
+
+      expect(coverCall.signal.aborted).toBe(true);
     });
   });
 

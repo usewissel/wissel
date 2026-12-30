@@ -276,6 +276,27 @@ describe('createDownloadFolders', () => {
     });
   });
 
+  describe('covers', () => {
+    it('keeps a cover in a file of its own in the partial folder, named with its extension, not marked', async () => {
+      const jpeg = await folders.keepCover(encoder.encode('a JPEG'), '.jpg');
+      const png = await folders.keepCover(encoder.encode('a PNG'), '.png');
+
+      expect(jpeg).toMatch(new RegExp(`^${join(root, '.partial')}/cover-[0-9a-f-]+\\.jpg$`));
+      expect(png).toMatch(/\.png$/);
+      expect(await readFile(jpeg, 'utf8')).toBe('a JPEG');
+      expect(marked).toEqual([]);
+    });
+
+    it('discards the file of a cover, and lets one already gone be', async () => {
+      const file = await folders.keepCover(encoder.encode('a JPEG'), '.jpg');
+
+      await folders.discardCover(file);
+      await folders.discardCover(file);
+
+      expect(await namesIn(join(root, '.partial'))).toEqual([]);
+    });
+  });
+
   describe('the first access to the root', () => {
     it('clears what an earlier run left in the partial folder before the first partial file of this run', async () => {
       await mkdir(join(root, '.partial'), { recursive: true });

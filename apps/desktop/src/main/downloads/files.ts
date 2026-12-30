@@ -55,6 +55,13 @@ export interface DownloadFolders {
   /** Deletes the partial file or folder of the item `id`, its files closed, if it is still there. */
   discard(id: number): Promise<void>;
   /**
+   * Writes `bytes`, the image of a cover, into a file of its own in the partial folder, named with `extension`, and
+   * resolves with its path. It is not marked: it never leaves the partial folder.
+   */
+  keepCover(bytes: Uint8Array, extension: '.jpg' | '.png'): Promise<string>;
+  /** Deletes the file of a cover `keepCover` wrote, if it is still there. */
+  discardCover(file: string): Promise<void>;
+  /**
    * Writes `content` as a text file at `path` in the download folder of the plugin `plugin`, marked as a file from the
    * internet, in place of whatever file is there, in one step: the file is never seen half written. The folders on the
    * way are made as needed. Once `signal` is aborted, the file is not put in place.
@@ -178,6 +185,16 @@ export function createDownloadFolders({ root, mark }: DownloadFoldersOptions): D
       return place(file, id, folder, path);
     },
     discard: (id) => rm(partialOf(id), { recursive: true, force: true }),
+    async keepCover(bytes, extension) {
+      await makePartials();
+
+      const file = join(partials, `cover-${randomUUID()}${extension}`);
+
+      await writeFile(file, bytes, { flag: 'wx' });
+
+      return file;
+    },
+    discardCover: (file) => rm(file, { force: true }),
     async write(plugin, path, content, signal) {
       await makePartials();
 

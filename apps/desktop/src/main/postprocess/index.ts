@@ -1,2 +1,2 @@
 export { createPostprocess, FfmpegError } from './ffmpeg';
-export type { Assembly, Postprocess, PostprocessOptions } from './ffmpeg';
+export type { Assembly, AssemblyCover, Postprocess, PostprocessOptions } from './ffmpeg';

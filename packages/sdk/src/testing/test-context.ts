@@ -208,6 +208,10 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
               checkSite(manifest, 'ctx.downloads.enqueue', stream.url);
             }
 
+            if (parsed.cover !== undefined) {
+              checkSite(manifest, 'ctx.downloads.enqueue', parsed.cover);
+            }
+
             if (test.downloads.length >= MAX_QUEUED_DOWNLOADS) {
               throw createHostError({
                 code: 'too-large',

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { Stream } from '@wissel/sdk';
+import type { DownloadTags, Stream } from '@wissel/sdk';
 
 import type { PlaylistProblem } from './playlist';
 
@@ -7,17 +7,26 @@ import type { PlaylistProblem } from './playlist';
 export type ThumbnailType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 
 /**
+ * Why the cover of a download item could not be had: its request was refused as outside the plugin's sites
+ * (`forbidden`) or failed on the way (`network`); the site answered with a status other than a success (`status`); its
+ * body or a side is larger than the host takes (`too-large`); or it is no JPEG or PNG image (`type`).
+ */
+export type CoverProblem = 'forbidden' | 'network' | 'status' | 'too-large' | 'type';
+
+/**
  * Why a download item failed, and what happened, as the host tells it: its request was refused as outside the plugin's
  * sites (`forbidden`) or failed on the way (`network`); the site answered with a status the download does not take
  * (`status`); the file could not be written or saved (`file`), with the system's code for why, if it gave one; the
- * playlist of an HLS stream is not one the host downloads (`playlist`), and why; or its streams could not be put
- * together (`ffmpeg`), as ffmpeg was not there to run or failed.
+ * playlist of an HLS stream is not one the host downloads (`playlist`), and why; its cover could not be had (`cover`),
+ * and why, with the status the site answered with, if that is why; or its streams could not be put together
+ * (`ffmpeg`), as ffmpeg was not there to run or failed.
  */
 export type Failure =
   | { kind: 'forbidden' | 'network'; message: string }
   | { kind: 'status'; status: number; message: string }
   | { kind: 'file'; message: string; code?: string }
   | { kind: 'playlist'; reason: PlaylistProblem; message: string }
+  | { kind: 'cover'; reason: CoverProblem; status?: number; message: string }
   | { kind: 'ffmpeg'; reason: 'missing' | 'failed'; message: string };
 
 /** Why a download item stopped: its plugin could no longer run, or the app quit while it was not over. */
@@ -45,6 +54,10 @@ export interface StoredItem {
   path: string;
   /** The plugin's download folder when the item was queued. */
   folder: string;
+  /** The tags its file is to carry. */
+  tags?: DownloadTags;
+  /** The address of the cover its file is to carry. */
+  cover?: string;
   state: ItemState;
   thumbnail?: ThumbnailType;
   queuedAt: number;
@@ -59,6 +72,8 @@ interface ItemRow {
   streams: string;
   path: string;
   folder: string;
+  tags: string | null;
+  cover: string | null;
   saved_path: string | null;
   size: number | null;
   state: 'queued' | 'finished' | 'failed' | 'cancelled' | 'stopped';
@@ -71,12 +86,12 @@ interface ItemRow {
 /** Keeps a new download item, queued at `queuedAt`, and resolves with its id. */
 export function insertItem(
   database: DatabaseSync,
-  item: Pick<StoredItem, 'plugin' | 'key' | 'title' | 'streams' | 'path' | 'folder' | 'queuedAt'>
+  item: Pick<StoredItem, 'plugin' | 'key' | 'title' | 'streams' | 'path' | 'folder' | 'tags' | 'cover' | 'queuedAt'>
 ): number {
   const { lastInsertRowid } = database
     .prepare(
-      `INSERT INTO downloads (plugin_id, item_key, title, streams, path, folder, state, queued_at)
-       VALUES (:plugin, :key, :title, :streams, :path, :folder, 'queued', :queuedAt)`
+      `INSERT INTO downloads (plugin_id, item_key, title, streams, path, folder, tags, cover, state, queued_at)
+       VALUES (:plugin, :key, :title, :streams, :path, :folder, :tags, :cover, 'queued', :queuedAt)`
     )
     .run({
       plugin: item.plugin,
@@ -85,6 +100,8 @@ export function insertItem(
       streams: JSON.stringify(item.streams),
       path: item.path,
       folder: item.folder,
+      tags: item.tags === undefined ? null : JSON.stringify(item.tags),
+      cover: item.cover ?? null,
       queuedAt: item.queuedAt,
     });
 
@@ -217,6 +234,8 @@ function itemOf(row: ItemRow): StoredItem {
     streams: JSON.parse(row.streams) as Stream[],
     path: row.path,
     folder: row.folder,
+    ...(row.tags !== null && { tags: JSON.parse(row.tags) as DownloadTags }),
+    ...(row.cover !== null && { cover: row.cover }),
     state: stateOf(row),
     ...(row.thumbnail !== null && { thumbnail: row.thumbnail }),
     queuedAt: row.queued_at,

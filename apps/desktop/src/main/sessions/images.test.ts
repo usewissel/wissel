@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { imageInfo, siteImage } from './images';
+import { coverImage, imageInfo, siteImage } from './images';
 
 type Part = number | string | readonly number[];
 
@@ -186,5 +186,32 @@ describe('siteImage', () => {
     expect(siteImage(png(0, 100))).toBeUndefined();
     expect(siteImage(jpeg(frame(100, 0)))).toBeUndefined();
     expect(siteImage(bytesOf('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBeUndefined();
+  });
+});
+
+describe('coverImage', () => {
+  it('takes a JPEG or a PNG of at most 8192 pixels a side, with its type and size', () => {
+    const bytes = png(8192, 8192);
+
+    expect(coverImage(bytes)).toEqual({ kind: 'image', bytes, type: 'image/png', width: 8192, height: 8192 });
+    expect(coverImage(jpeg(frame(3000, 2000)))).toMatchObject({
+      kind: 'image',
+      type: 'image/jpeg',
+      width: 3000,
+      height: 2000,
+    });
+  });
+
+  it('refuses a JPEG or a PNG wider or higher than 8192 pixels as too large', () => {
+    expect(coverImage(png(8193, 100))).toEqual({ kind: 'too-large' });
+    expect(coverImage(jpeg(frame(100, 8193)))).toEqual({ kind: 'too-large' });
+  });
+
+  it('refuses a GIF, a WebP, an image with a side of no pixels and what is no image by its type', () => {
+    expect(coverImage(gif(320, 240, [[0, 0, 320, 240]]))).toEqual({ kind: 'type' });
+    expect(coverImage(webp('VP8X', [0, 0, 0, 0, ...le24(299), ...le24(199)]))).toEqual({ kind: 'type' });
+    expect(coverImage(png(0, 100))).toEqual({ kind: 'type' });
+    expect(coverImage(jpeg(segment(0xe0, 14)))).toEqual({ kind: 'type' });
+    expect(coverImage(bytesOf('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toEqual({ kind: 'type' });
   });
 });

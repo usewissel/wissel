@@ -178,6 +178,13 @@
           "invalid": "The stream's playlist could not be read.",
           "tooLarge": "The stream's playlist is larger than Wissel takes."
         },
+        "cover": {
+          "forbidden": "Refused: the cover is not on a site {{name}} may reach.",
+          "network": "The cover failed on the way.",
+          "status": "The site answered the request for the cover with the status {{status}}.",
+          "tooLarge": "The cover is larger than Wissel takes: 16 MB, or 8192 pixels a side.",
+          "type": "The cover is not a JPEG or PNG image."
+        },
         "ffmpeg": {
           "missing": "Wissel could not find ffmpeg, which it puts the streams of a download together with.",
           "failed": "The streams of this download could not be put together."

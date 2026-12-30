@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
-import type { ContainerExtension } from '@wissel/sdk';
+import type { ContainerExtension, DownloadTags } from '@wissel/sdk';
 
 /** The most characters of what ffmpeg wrote to its standard error that a failure keeps, from its end. */
 const STDERR_TAIL = 1000;
@@ -14,11 +14,15 @@ const MUXERS: Record<ContainerExtension, string> = {
   '.mkv': 'matroska',
   '.webm': 'webm',
   '.ts': 'mpegts',
+  '.mp3': 'mp3',
 };
 
 /** Files on the disk put together in one, as they are, with nothing re-encoded. */
 export interface Assembly {
-  /** The absolute paths of the files to put together, in order: the video and the audio of each are taken. */
+  /**
+   * The absolute paths of the files to put together, in order: the video and the audio of each are taken, and none of
+   * the pictures they carry, such as a cover.
+   */
   inputs: readonly string[];
   /** The absolute path of the file to write, in place of whatever is there. */
   output: string;
@@ -26,6 +30,22 @@ export interface Assembly {
   container: ContainerExtension;
   /** How long the result plays, in seconds, if it is known: what the progress of putting it together is a share of. */
   duration?: number;
+  /**
+   * The tags of the file the result carries in place of those of the first input, and without its chapters; the
+   * metadata of the streams, such as their language, stay as they come.
+   */
+  tags?: DownloadTags;
+  /** The image the result carries as its cover, its only picture. */
+  cover?: AssemblyCover;
+}
+
+/** An image a result carries as its cover: a JPEG or a PNG, as the image's header tells. */
+export interface AssemblyCover {
+  /** The absolute path of its file, whose name ends with `.jpg` for a JPEG and `.png` for a PNG. */
+  path: string;
+  /** Its size in pixels: ffmpeg writes no picture whose size it does not know, and without a decoder learns none. */
+  width: number;
+  height: number;
 }
 
 /** Why ffmpeg could not put files together: it is not there to run, or it ran and failed. */
@@ -129,9 +149,12 @@ export function createPostprocess({ ffmpeg }: PostprocessOptions): Postprocess {
 
 /**
  * The arguments that have ffmpeg put the files of `assembly` together: each input read as a file alone, its video and
- * audio taken, every stream copied as it is into the container's muxer, the progress written to the standard output.
+ * audio taken but not its pictures, every stream copied as it is into the container's muxer, the progress written to
+ * the standard output. A cover is read after the inputs, so that the file's tags still come from the first, as an
+ * image file of the size it has, and taken as the first stream of the result, its attached picture. With tags or a
+ * cover, ffmpeg writes no tag of its own. An MP3 is written with ID3v2.3.
  */
-export function assemblyArguments({ inputs, output, container }: Assembly): string[] {
+export function assemblyArguments({ inputs, output, container, tags, cover }: Assembly): string[] {
   return [
     '-nostdin',
     '-hide_banner',
@@ -141,14 +164,79 @@ export function assemblyArguments({ inputs, output, container }: Assembly): stri
     '-progress',
     'pipe:1',
     ...inputs.flatMap((input) => ['-protocol_whitelist', 'file', '-i', `file:${input}`]),
-    ...inputs.flatMap((_, index) => ['-map', `${index}:v?`, '-map', `${index}:a?`]),
+    ...(cover ? coverInput(cover, inputs.length) : []),
+    ...inputs.flatMap((_, index) => ['-map', `${index}:V?`, '-map', `${index}:a?`]),
+    ...(cover ? coverPicture(container) : []),
+    ...(tags ? tagArguments(tags) : []),
     '-c',
     'copy',
+    ...(tags || cover ? ['-fflags', '+bitexact'] : []),
+    ...(container === '.mp3' ? ['-id3v2_version', '3'] : []),
     '-f',
     MUXERS[container],
     '-y',
     `file:${output}`,
   ];
+}
+
+/**
+ * The arguments that read `cover`, the input `index`, as one image file of its size, with no pattern in its name, and
+ * take it as the first stream of the result.
+ */
+function coverInput({ path, width, height }: AssemblyCover, index: number): string[] {
+  return [
+    '-f',
+    'image2',
+    '-pattern_type',
+    'none',
+    '-video_size',
+    `${width}x${height}`,
+    '-protocol_whitelist',
+    'file',
+    '-i',
+    `file:${path}`,
+    '-map',
+    `${index}:v`,
+  ];
+}
+
+/** The arguments that make the first stream of the result its cover, of the ID3 picture type "Cover (front)" in an MP3. */
+function coverPicture(container: ContainerExtension): string[] {
+  return [
+    '-disposition:0',
+    'attached_pic',
+    ...(container === '.mp3' ? ['-metadata:s:0', 'comment=Cover (front)'] : []),
+  ];
+}
+
+/**
+ * The arguments that put `tags` in place of the file's tags of the first input, and leave out its chapters, while the
+ * metadata of the streams stay as they come.
+ */
+function tagArguments(tags: DownloadTags): string[] {
+  const values: [key: string, value: string | undefined][] = [
+    ['title', tags.title],
+    ['artist', tags.artist],
+    ['album', tags.album],
+    ['album_artist', tags.albumArtist],
+    ['track', tags.track && position(tags.track)],
+    ['disc', tags.disc && position(tags.disc)],
+    ['date', tags.date],
+    ['genre', tags.genre],
+  ];
+
+  return [
+    '-map_metadata:g',
+    '-1',
+    '-map_chapters',
+    '-1',
+    ...values.flatMap(([key, value]) => (value === undefined ? [] : ['-metadata', `${key}=${value}`])),
+  ];
+}
+
+/** A track or disc number as ffmpeg writes it: `3`, or `3/12` with how many there are. */
+function position({ number, total }: NonNullable<DownloadTags['track']>): string {
+  return total === undefined ? String(number) : `${number}/${total}`;
 }
 
 /**

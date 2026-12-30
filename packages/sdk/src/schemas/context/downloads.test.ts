@@ -81,6 +81,142 @@ describe('downloadRequestSchema', () => {
     ]);
   });
 
+  it('puts one HLS stream into an MP3, and refuses several streams in one', () => {
+    const hls = [{ url: 'https://a.org/x/index.m3u8', kind: 'hls' }];
+    const two = [{ url: 'https://a.org/a.mp3' }, { url: 'https://a.org/b.mp3' }];
+
+    expect(downloadRequestSchema.safeParse({ ...request, streams: hls, path: 'A track.mp3' }).success).toBe(true);
+    expect(downloadRequestSchema.safeParse({ ...request, streams: two, path: 'A track.mp3' }).error?.issues).toEqual([
+      expect.objectContaining({ path: ['streams'], message: 'An MP3 file holds one stream' }),
+    ]);
+  });
+
+  describe('tags and a cover', () => {
+    const tagged = {
+      streams: [{ url: 'https://a.org/track.mp3' }],
+      path: 'Album/01 Track.mp3',
+      tags: {
+        title: 'Ворон (The Raven) 🎵',
+        artist: 'Edgar Allan Poe',
+        album: 'The Raven',
+        albumArtist: 'Edgar Allan Poe',
+        track: { number: 1, total: 12 },
+        disc: { number: 1 },
+        date: '1845-01-29',
+        genre: 'Speech',
+      },
+      cover: 'https://a.org/cover.jpg',
+    };
+
+    it('accepts them', () => {
+      expect(downloadRequestSchema.parse(tagged)).toEqual(tagged);
+    });
+
+    it.each(['A track.mp3', 'A track.m4a', 'A film.mp4', 'A film.mkv', 'A film.webm', 'A track.M4A'])(
+      'writes tags into %j',
+      (path) => {
+        expect(downloadRequestSchema.safeParse({ ...tagged, path, cover: undefined }).success).toBe(true);
+      }
+    );
+
+    it.each(['A film.mov', 'A film.ts', 'A track.flac', 'A track'])('refuses tags in %j', (path) => {
+      expect(downloadRequestSchema.safeParse({ ...tagged, path, cover: undefined }).error?.issues).toEqual([
+        expect.objectContaining({ path: ['path'], message: expect.stringMatching(/^Tags are written into a file/) }),
+      ]);
+    });
+
+    it.each(['A track.mp3', 'A track.m4a'])('writes a cover into %j', (path) => {
+      expect(downloadRequestSchema.safeParse({ ...tagged, path, tags: undefined }).success).toBe(true);
+    });
+
+    it.each(['A film.mp4', 'A film.mkv', 'A film.webm', 'A film.mov', 'A film.ts', 'A track.flac'])(
+      'refuses a cover in %j',
+      (path) => {
+        expect(downloadRequestSchema.safeParse({ ...tagged, path, tags: undefined }).error?.issues).toEqual([
+          expect.objectContaining({
+            path: ['path'],
+            message: expect.stringMatching(/^A cover is written into a file/),
+          }),
+        ]);
+      }
+    );
+
+    it('refuses tags with no tag in them', () => {
+      for (const tags of [{}, { title: undefined }]) {
+        expect(downloadRequestSchema.safeParse({ ...tagged, tags }).error?.issues).toMatchObject([
+          { path: ['tags'], message: 'Tags hold at least one tag' },
+        ]);
+      }
+    });
+
+    it('refuses a tag the host does not write', () => {
+      const tags = { title: 'A title', comment: 'A comment' };
+
+      expect(downloadRequestSchema.safeParse({ ...tagged, tags }).error?.issues).toMatchObject([
+        { path: ['tags'], code: 'unrecognized_keys', keys: ['comment'] },
+      ]);
+    });
+
+    it.each(['title', 'artist', 'album', 'albumArtist', 'genre'])('takes a %s of 1 to 300 characters', (field) => {
+      const tags = (text: string) => ({ ...tagged, tags: { [field]: text } });
+
+      expect(downloadRequestSchema.safeParse(tags('x'.repeat(300))).success).toBe(true);
+
+      for (const text of ['', 'x'.repeat(301)]) {
+        expect(downloadRequestSchema.safeParse(tags(text)).error?.issues).toMatchObject([{ path: ['tags', field] }]);
+      }
+    });
+
+    it.each(['A\0title', 'A\ntitle', 'A\ttitle', 'A\u007ftitle', 'A \ud800 title', 'A \udfff title'])(
+      'refuses the tag %j, which holds a control character or a lone surrogate',
+      (title) => {
+        expect(downloadRequestSchema.safeParse({ ...tagged, tags: { title } }).error?.issues).toMatchObject([
+          { path: ['tags', 'title'], message: 'A tag holds no control character or lone surrogate' },
+        ]);
+      }
+    );
+
+    it.each([
+      [{ number: 1 }, true],
+      [{ number: 65_535, total: 65_535 }, true],
+      [{ number: 0 }, false],
+      [{ number: 65_536 }, false],
+      [{ number: 1.5 }, false],
+      [{ number: 1, total: 0 }, false],
+      [{ total: 12 }, false],
+      [{ number: 1, side: 'A' }, false],
+    ])('takes the track and the disc %j: %s', (position, accepted) => {
+      for (const field of ['track', 'disc']) {
+        expect(downloadRequestSchema.safeParse({ ...tagged, tags: { [field]: position } }).success).toBe(accepted);
+      }
+    });
+
+    it.each(['1845', '1845-01-29', '2024-02-29', '0001'])('takes the date %j', (date) => {
+      expect(downloadRequestSchema.safeParse({ ...tagged, tags: { date } }).success).toBe(true);
+    });
+
+    it.each(['1845-01', '1845-13-01', '1845-02-29', '2023-02-29', '845', '18450', '1845-01-29T00:00:00Z', ' 1845'])(
+      'refuses the date %j',
+      (date) => {
+        expect(downloadRequestSchema.safeParse({ ...tagged, tags: { date } }).error?.issues).toMatchObject([
+          { path: ['tags', 'date'], message: 'A date is a year, YYYY, or a day of the calendar, YYYY-MM-DD' },
+        ]);
+      }
+    );
+
+    it('takes a cover address of at most 8192 characters, and only an http or https one', () => {
+      const cover = `https://a.org/${'x'.repeat(8192 - 14)}`;
+
+      expect(downloadRequestSchema.safeParse({ ...tagged, cover }).success).toBe(true);
+
+      for (const refused of [`${cover}x`, 'data:image/png;base64,AAAA', 'file:///cover.jpg']) {
+        expect(downloadRequestSchema.safeParse({ ...tagged, cover: refused }).error?.issues).toMatchObject([
+          { path: ['cover'] },
+        ]);
+      }
+    });
+  });
+
   it('refuses a post-processing step', () => {
     expect(
       downloadRequestSchema.safeParse({ ...request, postprocess: { op: 'merge', container: 'mp4' } }).success
