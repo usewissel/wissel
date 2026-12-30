@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds the ffmpeg the host runs to put the streams of a download together, from a release of ffmpeg.org pinned by
-# its SHA-256: a build under the LGPL that only remuxes local files, with no network, no encoders and no decoders but
-# those a container cannot be written correctly without: AAC's, for an AAC stream's sample rate and channels, and
-# VP9's, for the bit depth and chroma subsampling MP4 records of VP9 (ADR-0023). It goes to
-# vendor/ffmpeg/<platform>-<arch>/, where the app looks for it in development and electron-builder takes it from,
-# with the LGPL and BUILD.txt, which names the release and the flags it was built with. A build whose BUILD.txt
-# matches is kept as it is.
+# Builds the ffmpeg the host runs to put the streams of a download together and write into the result the tags and the
+# cover a plugin gives, from a release of ffmpeg.org pinned by its SHA-256: a build under the LGPL that only remuxes
+# local files, with no network, no encoders and no decoders but those a container cannot be written correctly without:
+# AAC's, for an AAC stream's sample rate and channels, and VP9's, for the bit depth and chroma subsampling MP4 records
+# of VP9 (ADR-0023). It goes to vendor/ffmpeg/<platform>-<arch>/, where the app looks for it in development and
+# electron-builder takes it from, with the LGPL and BUILD.txt, which names the release and the flags it was built with.
+# A build whose BUILD.txt matches is kept as it is.
 
 set -eu
 
@@ -26,8 +26,8 @@ FLAGS="
   --enable-ffmpeg
   --enable-pthreads
   --enable-protocol=file,pipe
-  --enable-demuxer=mpegts,mov,matroska,aac,mp3,ac3,eac3
-  --enable-muxer=mp4,ipod,mov,matroska,webm,mpegts
+  --enable-demuxer=mpegts,mov,matroska,aac,mp3,ac3,eac3,image2
+  --enable-muxer=mp4,ipod,mov,matroska,webm,mpegts,mp3
   --enable-parser=h264,hevc,aac,ac3,mpegaudio,opus,vorbis,vp8,vp9,av1
   --enable-bsf=aac_adtstoasc,extract_extradata,h264_mp4toannexb,hevc_mp4toannexb,vp9_superframe
   --enable-decoder=aac,vp9
