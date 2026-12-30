@@ -16,7 +16,8 @@ type View = 'queue' | 'history';
 
 /**
  * The downloads panel at the bottom of the window: its bar, whether it is open or not, and while it is open the queue
- * or the history, as the user switches, at the height they give it by dragging its edge. Whether it is open and its
+ * or the history, as the user switches, at the height they give it by dragging its edge. It shows the queue once the
+ * queue comes to hold items after it was empty, and keeps to what the user switched to otherwise. Whether it is open and its
  * height are kept by the main process for the app's run; while the user drags the edge, the panel follows it, and the
  * main process learns the height once they let go.
  */
@@ -28,8 +29,17 @@ export function DownloadsPanel() {
   const windowHeight = useWindowHeight();
   const [dragged, setDragged] = useState<number | null>(null);
   const [view, setView] = useState<View>(() => (queued > 0 ? 'queue' : 'history'));
+  const [queueEmpty, setQueueEmpty] = useState(queued === 0);
   const [failure, setFailure] = useState<string | null>(null);
   const shown = dragged ?? panelHeight(height, windowHeight);
+
+  if (queueEmpty !== (queued === 0)) {
+    setQueueEmpty(queued === 0);
+
+    if (queued > 0) {
+      setView('queue');
+    }
+  }
 
   async function change(changed: CallArgs<'downloads:panel'>) {
     setFailure(null);
