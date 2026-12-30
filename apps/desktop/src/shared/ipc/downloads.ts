@@ -7,14 +7,25 @@ export const DOWNLOADS_PAGE = 50;
 const itemIdSchema = z.number().int().positive();
 
 /**
+ * Why the cover of a download item could not be had: its request was refused or failed on the way, the site answered
+ * with a status other than a success, which it tells, its body or a side is larger than the host takes, or it is no
+ * JPEG or PNG image.
+ */
+const coverFailureSchema = z.object({
+  reason: z.enum(['forbidden', 'network', 'status', 'too-large', 'type']),
+  status: z.number().optional(),
+  message: z.string(),
+});
+
+/**
  * Why a download item failed, and what happened, as the main process tells it: its request was refused as outside the
  * plugin's sites (`forbidden`) or failed on the way (`network`); the site answered with a status the download does not
  * take (`status`); the file could not be written or saved (`file`), with the system's code for why, if it gave one; the
  * playlist of an HLS stream is not one the host downloads (`playlist`): a master playlist, a live one, one encrypted
- * otherwise than the host decrypts, one it cannot read, or one too large; its cover could not be had (`cover`): its
- * request was refused or failed on the way, the site answered with a status other than a success, which it tells, its
- * body or a side is larger than the host takes, or it is no JPEG or PNG image; or its streams could not be put
- * together (`ffmpeg`), as ffmpeg was not there to run or failed.
+ * otherwise than the host decrypts, one it cannot read, or one too large; or its streams could not be put together
+ * (`ffmpeg`), as ffmpeg was not there to run or failed. The history may also hold items that failed as their cover
+ * could not be had (`cover`), which the main process does not end an item with: it saves such an item without its
+ * cover.
  */
 const failureSchema = z.union([
   z.object({ kind: z.enum(['forbidden', 'network']), message: z.string() }),
@@ -25,21 +36,22 @@ const failureSchema = z.union([
     reason: z.enum(['master', 'live', 'encrypted', 'invalid', 'too-large']),
     message: z.string(),
   }),
-  z.object({
-    kind: z.literal('cover'),
-    reason: z.enum(['forbidden', 'network', 'status', 'too-large', 'type']),
-    status: z.number().optional(),
-    message: z.string(),
-  }),
+  coverFailureSchema.extend({ kind: z.literal('cover') }),
   z.object({ kind: z.literal('ffmpeg'), reason: z.enum(['missing', 'failed']), message: z.string() }),
 ]);
 
 /**
- * How a download item ended: finished, saved at a path relative to its plugin's download folder; failed; cancelled by
- * the user; or stopped, as its plugin could no longer run or the app quit before it was over.
+ * How a download item ended: finished, saved at a path relative to its plugin's download folder, without the cover it
+ * named if that could not be had, telling why; failed; cancelled by the user; or stopped, as its plugin could no longer
+ * run or the app quit before it was over.
  */
 const endingSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('finished'), savedPath: z.string(), size: z.number() }),
+  z.object({
+    kind: z.literal('finished'),
+    savedPath: z.string(),
+    size: z.number(),
+    coverFailure: coverFailureSchema.optional(),
+  }),
   z.object({ kind: z.literal('failed'), failure: failureSchema }),
   z.object({ kind: z.literal('cancelled') }),
   z.object({ kind: z.literal('stopped'), reason: z.enum(['plugin', 'quit']) }),

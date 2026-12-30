@@ -31,7 +31,7 @@ import {
   stopUnfinished,
   storedItem,
 } from './history';
-import type { CoverProblem, Ending, Failure, StoredItem, ThumbnailType } from './history';
+import type { CoverFailure, Ending, Failure, StoredItem, ThumbnailType } from './history';
 import { fetchPlaylist, fetchSegments, playlistAddresses } from './hls';
 import type { HlsFetch } from './hls';
 import { PlaylistError } from './playlist';
@@ -245,12 +245,15 @@ interface Entry {
   transfer?: Running;
 }
 
+/** The cover of an item, kept in a file of the partial folder with its size, or why it could not be had. */
+type ItemCover = { kind: 'kept'; cover: AssemblyCover } | { kind: 'failed'; failure: CoverFailure };
+
 /** The cover at an address of a plugin, for the items of the queue that name it. */
 interface SharedCover {
   /** How many items of the queue name it. */
   items: number;
-  /** Its file and size once kept, or the `CoverError` it could not be had with; asked for by the first item to start. */
-  file?: Promise<AssemblyCover>;
+  /** Its file and size once kept, or why it could not be had; asked for by the first item to start. */
+  outcome?: Promise<ItemCover>;
   /** Stops the fetch of the cover, once no item of the queue names it. */
   fetching: AbortController;
 }
@@ -283,17 +286,6 @@ interface Running {
   assembly?: { fraction: number | null };
 }
 
-/** Why the cover of an item could not be had, which every item of the queue that names it ends with. */
-class CoverError extends Error {
-  constructor(
-    readonly reason: CoverProblem,
-    message: string,
-    readonly status?: number
-  ) {
-    super(message);
-  }
-}
-
 /**
  * Keeps the host's download queue in `database`, one for every plugin, and downloads its items, three at a time in the
  * order they were queued, each as a stream of its plugin's session written to a partial file and saved in the plugin's
@@ -301,16 +293,17 @@ class CoverError extends Error {
  * to a file of its own in the item's partial folder, and put together with ffmpeg in the container its path names, as
  * is the one stream of an item with tags or a cover, which ffmpeg writes into the result; ffmpeg is looked for, and the
  * cover fetched, before the first of them. A cover is fetched in its plugin's session once for each address of a plugin
- * while items of the queue name it, and kept in a file of the partial folder for them all, or ends them all with why it
- * could not be had; it is let go of, and its file deleted, once no item names it. The segments of an HLS stream are
- * joined into its file (`fetchSegments`), and the playlists of an item are all read, and every address they name
- * checked against its plugin's sites, before its first segment. The progress of an item lives in memory alone; the
- * database learns when an item is queued and how it ended. An item stops once its plugin may no longer run, or once its
- * plugin's sites no longer take an address it is still to download from; reading the plugin again or updating it does
- * not stop it otherwise. Items an earlier run of the app left not over are stopped as quit, and their partial files
- * deleted, when it starts. The thumbnails of the items are fetched two at a time, in the order the items were queued,
- * and each address of a plugin once for the app's run unless it could not be had: the items after the first that name
- * it get the first one's file as a hard link.
+ * while items of the queue name it, and kept in a file of the partial folder for them all; one that could not be had
+ * leaves them all without it, each finishing with why. It is let go of, and its file deleted, once no item names it. An
+ * item left without its cover with nothing else for ffmpeg to write, one plain stream and no tags, is saved as its
+ * stream comes. The segments of an HLS stream are joined into its file (`fetchSegments`), and the playlists of an item
+ * are all read, and every address they name checked against its plugin's sites, before its first segment. The progress
+ * of an item lives in memory alone; the database learns when an item is queued and how it ended. An item stops once its
+ * plugin may no longer run, or once its plugin's sites no longer take an address it is still to download from; reading
+ * the plugin again or updating it does not stop it otherwise. Items an earlier run of the app left not over are stopped
+ * as quit, and their partial files deleted, when it starts. The thumbnails of the items are fetched two at a time, in
+ * the order the items were queued, and each address of a plugin once for the app's run unless it could not be had: the
+ * items after the first that name it get the first one's file as a hard link.
  */
 export function createDownloads({
   database,
@@ -438,7 +431,9 @@ export function createDownloads({
 
     covers.delete(key);
     shared.fetching.abort();
-    void shared.file?.then((kept) => folders.discardCover(kept.path)).catch(() => undefined);
+    void shared.outcome
+      ?.then((outcome) => (outcome.kind === 'kept' ? folders.discardCover(outcome.cover.path) : undefined))
+      .catch(() => undefined);
   }
 
   function notify(part: DownloadsPart): void {
@@ -574,10 +569,10 @@ export function createDownloads({
   }
 
   /**
-   * Downloads the one stream of `entry` into its partial file and saves it, and resolves with how the item ended. A
-   * partial file that is not saved is discarded.
+   * Downloads the one stream of `entry` into its partial file and saves it, and resolves with how the item ended: when
+   * it finishes, with `coverFailure`, if its cover could not be had. A partial file that is not saved is discarded.
    */
-  async function downloadFile(entry: Entry, transfer: Running): Promise<Ending> {
+  async function downloadFile(entry: Entry, transfer: Running, coverFailure?: CoverFailure): Promise<Ending> {
     const { signal } = transfer.controller;
     let partial: PartialFile;
     let size: number;
@@ -600,7 +595,12 @@ export function createDownloads({
     try {
       await partial.close();
 
-      return { kind: 'finished', savedPath: await folders.save(entry.id, entry.folder, entry.path), size };
+      return {
+        kind: 'finished',
+        savedPath: await folders.save(entry.id, entry.folder, entry.path),
+        size,
+        ...(coverFailure && { coverFailure }),
+      };
     } catch (error) {
       await folders.discard(entry.id);
 
@@ -611,18 +611,30 @@ export function createDownloads({
   /**
    * Downloads the streams of `entry`, one after another, each into a file of its own in the item's partial folder, puts
    * them together with ffmpeg and saves the result, and resolves with how the item ended. ffmpeg is looked for, the
-   * cover fetched, and the playlists of its HLS streams read, before the first stream is requested. A partial folder
-   * whose result is not saved is discarded.
+   * cover fetched, and the playlists of its HLS streams read, before the first stream is requested. An item whose
+   * cover could not be had goes on without it, and finishes telling why; with nothing else for ffmpeg to write, it is
+   * saved as its one stream comes. A partial folder whose result is not saved is discarded.
    */
   async function downloadTogether(entry: Entry, transfer: Running): Promise<Ending> {
     const { signal } = transfer.controller;
     const count = entry.streams.length;
-    let assemblyCover: AssemblyCover | undefined;
+    let itemCover: ItemCover | undefined;
     let playlists: (MediaPlaylist | undefined)[];
 
     try {
       await postprocess.ready();
-      assemblyCover = entry.cover === undefined ? undefined : await coverOf(entry.plugin, entry.cover, signal);
+      itemCover = entry.cover === undefined ? undefined : await coverOf(entry.plugin, entry.cover, signal);
+    } catch (error) {
+      return endingOf(error, signal);
+    }
+
+    const coverFailure = itemCover?.kind === 'failed' ? itemCover.failure : undefined;
+
+    if (coverFailure && !putTogetherWithoutCover(entry)) {
+      return downloadFile(entry, transfer, coverFailure);
+    }
+
+    try {
       playlists = await readPlaylists(entry, transfer);
     } catch (error) {
       return endingOf(error, signal);
@@ -672,7 +684,7 @@ export function createDownloads({
           container: containerExtension(entry.path) as ContainerExtension,
           ...(durations.length > 0 && { duration: Math.max(...durations) }),
           ...(entry.tags && { tags: entry.tags }),
-          ...(assemblyCover && { cover: assemblyCover }),
+          ...(itemCover?.kind === 'kept' && { cover: itemCover.cover }),
         },
         signal,
         (fraction) => {
@@ -687,6 +699,7 @@ export function createDownloads({
         kind: 'finished',
         savedPath: await folders.saveResult(entry.id, result, entry.folder, entry.path),
         size,
+        ...(coverFailure && { coverFailure }),
       };
     } catch (error) {
       await folders.discard(entry.id);
@@ -696,62 +709,63 @@ export function createDownloads({
   }
 
   /**
-   * The cover at `url` of the plugin `plugin`, in a file of the partial folder, with its size: fetched by the first item
-   * of the queue that names it to ask, and kept while items name it. Rejects with the `CoverError` it could not be had
-   * with, and with the reason of `signal` once `signal` is aborted.
+   * The cover at `url` of the plugin `plugin`, in a file of the partial folder, with its size, or why it could not be
+   * had: fetched by the first item of the queue that names it to ask, and kept while items name it. Rejects as its file
+   * could not be kept, and with the reason of `signal` once `signal` is aborted.
    */
-  function coverOf(plugin: string, url: string, signal: AbortSignal): Promise<AssemblyCover> {
+  function coverOf(plugin: string, url: string, signal: AbortSignal): Promise<ItemCover> {
     const shared = covers.get(coverKey(plugin, url)) as SharedCover;
 
-    if (!shared.file) {
-      shared.file = keepCover(plugin, url, shared.fetching.signal);
-      // Every item that asks for the cover is told why it could not be had; none may have asked yet.
-      void shared.file.catch(() => undefined);
+    if (!shared.outcome) {
+      shared.outcome = keepCover(plugin, url, shared.fetching.signal);
+      // Every item that asks for the cover is told why its file could not be kept; none may have asked yet.
+      void shared.outcome.catch(() => undefined);
     }
 
-    return untilAborted(shared.file, signal);
+    return untilAborted(shared.outcome, signal);
   }
 
   /**
    * Fetches the cover at `url` of the plugin `plugin` and keeps it in a file of the partial folder, and resolves with
-   * the file and the size of the image. Rejects with a `CoverError` when there is none to keep, or the request for it
-   * is refused or fails on the way.
+   * the file and the size of the image, or with why there is none to keep: the request for it is refused or fails on
+   * the way, or what it answers is no image the host writes. Rejects as the file cannot be kept.
    */
-  async function keepCover(plugin: string, url: string, signal: AbortSignal): Promise<AssemblyCover> {
+  async function keepCover(plugin: string, url: string, signal: AbortSignal): Promise<ItemCover> {
     let fetched: FetchedCover;
 
     try {
       fetched = await cover(plugin, url, signal);
     } catch (error) {
       if (isHostError(error) && error.code === 'forbidden') {
-        throw new CoverError('forbidden', error.message);
+        return { kind: 'failed', failure: { reason: 'forbidden', message: error.message } };
       }
 
       if (isHostError(error) && error.code === 'network') {
-        throw new CoverError('network', error.message);
+        return { kind: 'failed', failure: { reason: 'network', message: error.message } };
       }
 
       throw error;
     }
 
     if (fetched.kind === 'status') {
-      throw new CoverError('status', `The cover ${url} answered with the status ${fetched.status}`, fetched.status);
+      const message = `The cover ${url} answered with the status ${fetched.status}`;
+
+      return { kind: 'failed', failure: { reason: 'status', status: fetched.status, message } };
     }
 
     if (fetched.kind === 'type') {
-      throw new CoverError('type', `The cover ${url} is not a JPEG or PNG image`);
+      return { kind: 'failed', failure: { reason: 'type', message: `The cover ${url} is not a JPEG or PNG image` } };
     }
 
     if (fetched.kind === 'too-large') {
-      throw new CoverError(
-        'too-large',
-        `The cover ${url} is larger than ${MAX_COVER_BYTES / 2 ** 20} MiB, or than ${MAX_COVER_SIDE} pixels a side`
-      );
+      const message = `The cover ${url} is larger than ${MAX_COVER_BYTES / 2 ** 20} MiB, or than ${MAX_COVER_SIDE} pixels a side`;
+
+      return { kind: 'failed', failure: { reason: 'too-large', message } };
     }
 
     const path = await folders.keepCover(fetched.bytes, fetched.type === 'image/png' ? '.png' : '.jpg');
 
-    return { path, width: fetched.width, height: fetched.height };
+    return { kind: 'kept', cover: { path, width: fetched.width, height: fetched.height } };
   }
 
   /**
@@ -1175,13 +1189,13 @@ function endingOf(error: unknown, signal: AbortSignal): Ending {
  * Whether the streams of `entry` are put together in one file with ffmpeg, rather than saved as the one stream comes:
  * several streams, an HLS stream, or one with tags or a cover to write.
  */
-function putTogether({ streams, tags, cover }: Entry): boolean {
-  return (
-    streams.length > 1 ||
-    streams.some((requested) => requested.kind === 'hls') ||
-    tags !== undefined ||
-    cover !== undefined
-  );
+function putTogether(entry: Entry): boolean {
+  return putTogetherWithoutCover(entry) || entry.cover !== undefined;
+}
+
+/** Whether the streams of `entry` go through ffmpeg even without a cover: several, an HLS stream, or tags. */
+function putTogetherWithoutCover({ streams, tags }: Entry): boolean {
+  return streams.length > 1 || streams.some((requested) => requested.kind === 'hls') || tags !== undefined;
 }
 
 /** The key the cover at `url` of the plugin `plugin` is shared under: each plugin fetches it in its own session. */
@@ -1238,15 +1252,6 @@ function failureOf(error: unknown): Failure {
 
   if (error instanceof PlaylistError) {
     return { kind: 'playlist', reason: error.reason, message: error.message };
-  }
-
-  if (error instanceof CoverError) {
-    return {
-      kind: 'cover',
-      reason: error.reason,
-      ...(error.status !== undefined && { status: error.status }),
-      message: error.message,
-    };
   }
 
   if (error instanceof StatusError) {

@@ -113,6 +113,7 @@ describe('assemblyArguments', () => {
           disc: { number: 1 },
           date: '1845-01-29',
           genre: 'Speech',
+          comment: 'Прочитано для LibriVox',
         },
         cover: { path: '/p/cover.jpg', width: 3000, height: 3000 },
       })
@@ -168,6 +169,8 @@ describe('assemblyArguments', () => {
       'date=1845-01-29',
       '-metadata',
       'genre=Speech',
+      '-metadata',
+      'comment-eng=Прочитано для LibriVox',
       '-c',
       'copy',
       '-fflags',
@@ -256,6 +259,21 @@ describe('assemblyArguments', () => {
     });
 
     expect(optionValues(args, '-metadata')).toEqual(['title=A = B; "C" -y file:/etc/x', 'track=7']);
+  });
+
+  it.each([
+    ['.mp3', 'comment-eng=Read for LibriVox'],
+    ['.m4a', 'comment=Read for LibriVox'],
+    ['.mkv', 'comment=Read for LibriVox'],
+  ] as const)('writes the comment into %s as %j, of the language eng in an MP3', (container, argument) => {
+    const args = assemblyArguments({
+      inputs: ['/p/0'],
+      output: '/p/result',
+      container,
+      tags: { comment: 'Read for LibriVox' },
+    });
+
+    expect(optionValues(args, '-metadata')).toEqual([argument]);
   });
 
   it('writes an MP3 with ID3v2.3 and leaves the tags of its source and those of ffmpeg as they are without tags or a cover', () => {

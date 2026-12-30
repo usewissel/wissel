@@ -84,6 +84,14 @@ describe('the history of downloads', () => {
     FINISHED,
     { kind: 'failed', failure: { kind: 'status', status: 404, message: 'https://archive.org/film.mp4 answered 404' } },
     { kind: 'failed', failure: { kind: 'file', message: 'ENOSPC: no space left on device', code: 'ENOSPC' } },
+    {
+      kind: 'failed',
+      failure: {
+        kind: 'cover',
+        reason: 'type',
+        message: 'The cover https://archive.org/x.txt is not a JPEG or PNG image',
+      },
+    },
     { kind: 'cancelled' },
     { kind: 'stopped', reason: 'plugin' },
   ])('ends an item as %j, and reads the ending back', (ending) => {
@@ -92,6 +100,35 @@ describe('the history of downloads', () => {
     endItems(database, [id], ending, 2000);
 
     expect(storedItem(database, id)).toMatchObject({ state: ending, endedAt: 2000 });
+  });
+
+  it('keeps why the cover of an item that finished without it could not be had, and nothing of one that finished with it', () => {
+    const coverFailure = {
+      reason: 'status',
+      status: 404,
+      message: 'The cover https://archive.org/cover.jpg answered with the status 404',
+    } as const;
+    const [without, covered] = [queued({ path: 'Track.mp3' }), queued({ path: 'Track.mp3' })];
+
+    endItems(database, [without], { kind: 'finished', savedPath: 'Track.mp3', size: 4, coverFailure }, 2000);
+    endItems(database, [covered], { kind: 'finished', savedPath: 'Track (2).mp3', size: 4 }, 2000);
+
+    expect(storedItem(database, without)?.state).toEqual({
+      kind: 'finished',
+      savedPath: 'Track.mp3',
+      size: 4,
+      coverFailure,
+    });
+    expect(storedItem(database, covered)?.state).toEqual({ kind: 'finished', savedPath: 'Track (2).mp3', size: 4 });
+  });
+
+  it('keeps why a cover could not be had only for an item that finished', () => {
+    const id = queued();
+    const coverFailure = JSON.stringify({ reason: 'network', message: 'net::ERR_FAILED' });
+
+    expect(() =>
+      database.prepare('UPDATE downloads SET cover_failure = :coverFailure WHERE id = :id').run({ id, coverFailure })
+    ).toThrow(/CHECK constraint failed/);
   });
 
   it('ends only an item that is queued', () => {
