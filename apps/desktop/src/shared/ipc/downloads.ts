@@ -1,5 +1,8 @@
 import * as z from 'zod';
 
+/** The items a page of the download queue or of the history holds. */
+export const DOWNLOADS_PAGE = 50;
+
 /** The number of a download item, which names it in the calls about it and in the address of its thumbnail. */
 const itemIdSchema = z.number().int().positive();
 
@@ -35,11 +38,11 @@ const endingSchema = z.discriminatedUnion('kind', [
 ]);
 
 /**
- * An item of the download queue, not over yet, as the slice `downloads` holds it, in the order they were queued: the
- * plugin that queued it, what to show for it, the path the plugin asked for, and whether it is downloading rather than
- * waiting for its turn. Its thumbnail, if it has one, is at `downloadThumbnailUrl` with its id.
+ * An item of the download queue, not over yet, as a page of the queue holds it: the plugin that queued it, what to show
+ * for it, the path the plugin asked for, and whether it is downloading rather than waiting for its turn. Its
+ * thumbnail, if it has one, is at `downloadThumbnailUrl` with its id.
  */
-export const queuedItemSchema = z.object({
+const queuedItemSchema = z.object({
   id: itemIdSchema,
   plugin: z.string(),
   title: z.string().optional(),
@@ -63,6 +66,9 @@ export const transferSchema = z.object({
   assembly: z.object({ fraction: z.number().nullable() }).optional(),
 });
 
+/** A page of the download queue, in the order the items were queued. */
+export const queuePageSchema = z.array(queuedItemSchema);
+
 /** An item of the history, over, as a page of the history holds it: how and when it ended. */
 const historyItemSchema = z.object({
   id: itemIdSchema,
@@ -74,17 +80,11 @@ const historyItemSchema = z.object({
   ending: endingSchema,
 });
 
-/** Where a page of the history starts: after the item `id`, which ended at `endedAt`. */
-export const historyCursorSchema = z.strictObject({
-  endedAt: z.number().int().nonnegative(),
-  id: itemIdSchema,
-});
+/** A page of the history, the last to end first. */
+export const historyPageSchema = z.array(historyItemSchema);
 
-/** A page of the history, the last to end first, and where the next page starts, or `null` past the last. */
-export const historyPageSchema = z.object({
-  items: z.array(historyItemSchema),
-  next: historyCursorSchema.nullable(),
-});
+/** The argument of a call for a page of the queue or of the history: its number, from 0. */
+export const downloadsPageSchema = z.strictObject({ page: z.number().int().nonnegative() });
 
 /** The argument of a call about one download item. */
 export const downloadItemSchema = z.strictObject({ id: itemIdSchema });
@@ -92,4 +92,3 @@ export const downloadItemSchema = z.strictObject({ id: itemIdSchema });
 export type QueuedItem = z.output<typeof queuedItemSchema>;
 export type Transfer = z.output<typeof transferSchema>;
 export type HistoryItem = z.output<typeof historyItemSchema>;
-export type HistoryCursor = z.output<typeof historyCursorSchema>;

@@ -1,15 +1,17 @@
 export { createDownloads } from './downloads';
 export type {
+  DownloadCounts,
   DownloadImage,
   Downloads,
   DownloadsOptions,
   DownloadsPart,
+  EmptiedQueue,
   HistoryItem,
-  HistoryPage,
   QueuedItem,
+  RetriedItems,
   StreamHead,
   StreamSink,
   Transfer,
 } from './downloads';
-export type { Ending, Failure, HistoryCursor, StopReason, ThumbnailType } from './history';
+export type { Ending, Failure, StopReason, ThumbnailType } from './history';
 export { markQuarantined } from './quarantine';

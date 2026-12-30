@@ -13,5 +13,5 @@
   "errors.empty": "The item has no files to save",
   "errors.status": "The Internet Archive answered {status}",
   "errors.network": "The Internet Archive could not be reached: {reason}",
-  "errors.queueFull": "The queue takes at most 1,000 downloads of a plugin at a time: {queued} of the {count} files were queued"
+  "errors.queueFull": "The queue takes no more downloads of this plugin for now: {queued} of the {count} files were queued"
 }

@@ -3,13 +3,15 @@ import { Button, Heading, Text } from '@urapps/ui';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
+import type { CallResult } from '../../../../../shared/ipc/contract';
+import { DOWNLOADS_PAGE } from '../../../../../shared/ipc/downloads';
 import type { HistoryItem } from '../../../../../shared/ipc/downloads';
 import { downloadThumbnailUrl } from '../../../../../shared/ipc/media';
 import { formatSize } from '../../../../components';
 import { client, failureMessage } from '../../../../ipc/client';
 import { useHostStore } from '../../../../state/store';
 import { itemTitle, pluginName, pluginRunnable } from '../../items';
-import { useDownloadHistory } from '../../use-download-history';
+import { useListPages } from '../../use-list-pages';
 import { DownloadRow } from '../download-row';
 
 import classes from './download-history.module.css';
@@ -25,6 +27,9 @@ const PLAYLIST_PROBLEMS = {
   'too-large': 'downloads.history.failed.playlist.tooLarge',
 } as const satisfies Record<Extract<Failure, { kind: 'playlist' }>['reason'], string>;
 
+/** Asks the main process for the page `page` of the history. */
+const askHistoryPage = (page: number) => client.invoke('downloads:history', { page });
+
 /** The system's codes for a file that may not be written, and for a disk with no space left. */
 const NO_ACCESS = new Set(['EPERM', 'EACCES']);
 const NO_SPACE = 'ENOSPC';
@@ -38,41 +43,82 @@ const NO_SPACE = 'ENOSPC';
 export function DownloadHistory() {
   const { t } = useTranslation();
   const headingId = useId();
-  const history = useDownloadHistory();
+  const { count, retryable, changes } = useHostStore((state) => state.history);
   const plugins = useHostStore((state) => state.plugins);
-  const queued = useHostStore((state) => state.downloads.length);
-  const error = history.error !== null && (
-    <Text size="s" color="danger">
-      {t('downloads.failed', { message: history.error })}
-    </Text>
-  );
+  const queued = useHostStore((state) => state.queue.count);
+  const [pages, setPages] = useState(1);
+  const [retried, setRetried] = useState<CallResult<'downloads:retry-all'> | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const shown = Math.min(count, pages * DOWNLOADS_PAGE);
+  const { rows, error } = useListPages(askHistoryPage, changes, 0, shown);
 
-  if (history.loading) {
-    return error;
+  async function retryAll() {
+    setRetried(null);
+    setFailure(null);
+
+    try {
+      setRetried(await client.invoke('downloads:retry-all', undefined));
+    } catch (cause) {
+      setFailure(failureMessage(cause));
+    }
   }
 
-  if (history.items.length === 0) {
+  if (count === 0) {
     return queued === 0 ? <Text color="secondary">{t('downloads.empty')}</Text> : null;
   }
 
   return (
     <section className={classes.history} aria-labelledby={headingId}>
-      <Heading id={headingId} tag="h2" size="xs">
-        {t('downloads.history.label')}
-      </Heading>
-      {error}
+      <header className={classes.header}>
+        <Heading id={headingId} tag="h2" size="xs">
+          {t('downloads.history.label')}
+        </Heading>
+        {retryable > 0 && (
+          <Button
+            size="s"
+            variant="outlined"
+            color="secondary"
+            aria-label={t('downloads.history.retryAllLabel', { count: retryable })}
+            onClick={() => void retryAll()}>
+            {t('downloads.history.retryAll', { count: retryable })}
+          </Button>
+        )}
+      </header>
+      {retried !== null && (
+        <Text size="s" color={retried.left > 0 ? 'warning' : 'secondary'}>
+          {retried.left > 0 ? t('downloads.history.retriedLeft', retried) : t('downloads.history.retried', retried)}
+        </Text>
+      )}
+      {error !== null && (
+        <Text size="s" color="danger">
+          {t('downloads.failed', { message: error })}
+        </Text>
+      )}
+      {failure !== null && (
+        <Text size="s" color="danger">
+          {t('downloads.failed', { message: failure })}
+        </Text>
+      )}
       <ul className={classes.items}>
-        {history.items.map((item) => (
-          <HistoryRow
-            key={item.id}
-            item={item}
-            plugin={pluginName(plugins, item.plugin)}
-            runnable={pluginRunnable(plugins, item.plugin)}
-          />
-        ))}
+        {rows.map(
+          (item) =>
+            item && (
+              <HistoryRow
+                key={item.id}
+                item={item}
+                plugin={pluginName(plugins, item.plugin)}
+                runnable={pluginRunnable(plugins, item.plugin)}
+              />
+            )
+        )}
       </ul>
-      {history.more && (
-        <Button size="s" variant="ghost" color="secondary" className={classes.more} onClick={history.showMore}>
+      {shown < count && (
+        <Button
+          size="s"
+          variant="ghost"
+          color="secondary"
+          className={classes.more}
+          onClick={() => setPages((previous) => previous + 1)}>
           {t('downloads.history.more')}
         </Button>
       )}
@@ -116,8 +162,14 @@ function HistoryRow({ item, plugin, runnable }: HistoryRowProps) {
     setNotice(null);
 
     try {
-      if ((await client.invoke('downloads:retry', { id: item.id })) === 'unavailable') {
+      const outcome = await client.invoke('downloads:retry', { id: item.id });
+
+      if (outcome === 'unavailable') {
         setNotice({ text: t('downloads.history.unavailable', { name: plugin }), color: 'warning' });
+      }
+
+      if (outcome === 'full') {
+        setNotice({ text: t('downloads.history.full', { name: plugin }), color: 'warning' });
       }
     } catch (cause) {
       setNotice({ text: t('downloads.failed', { message: failureMessage(cause) }), color: 'danger' });

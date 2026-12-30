@@ -1,34 +1,88 @@
 import type { IpcMain, WebFrameMain } from 'electron';
 
-import type { Downloads } from '../downloads';
+import { DOWNLOADS_PAGE } from '../../shared/ipc/downloads';
+import type { Downloads, DownloadsPart } from '../downloads';
 
 import { handleCall } from './calls';
 import type { Mirror } from './mirror';
 
-/** The items a page of the history holds. */
-const HISTORY_PAGE = 50;
+/** How often, at most, the slices of the downloads are sent, in milliseconds. */
+const SEND_INTERVAL = 100;
 
 /**
- * Keeps the slices `downloads`, `transfers` and `history` of `mirror` in step with `downloads`: a change to the queue
- * sends its items whole, a change to the progress of those downloading sends it whole, and a change to the history
- * counts one more in `history`.
+ * Keeps the slices `queue`, `transfers` and `history` of `mirror` in step with `downloads`, sending them together at
+ * most every 100 ms, as they are then: a change to the queue or to the history sends its count with one more change
+ * counted, a change to the progress of the items downloading sends it whole, and a change to which items may be
+ * retried sends the history with what it counts of them and no change counted.
  */
-export function mirrorDownloads(mirror: Mirror, downloads: Pick<Downloads, 'queue' | 'transfers' | 'onChange'>): void {
-  let history = 0;
+export function mirrorDownloads(
+  mirror: Mirror,
+  downloads: Pick<Downloads, 'counts' | 'transfers' | 'retryable' | 'onChange'>
+): void {
+  const changed = new Set<DownloadsPart>();
+  let queueChanges = 0;
+  let historyChanges = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-  downloads.onChange((part) => {
-    if (part === 'queue') {
-      mirror.set('downloads', downloads.queue());
+  function send(): void {
+    const counts = downloads.counts();
+
+    timer = undefined;
+
+    if (changed.has('queue')) {
+      queueChanges += 1;
+      mirror.set('queue', { count: counts.queue, changes: queueChanges });
     }
 
-    if (part === 'transfers') {
+    if (changed.has('transfers')) {
       mirror.set('transfers', downloads.transfers());
     }
 
-    if (part === 'history') {
-      history += 1;
-      mirror.set('history', history);
+    if (changed.has('history')) {
+      historyChanges += 1;
     }
+
+    if (changed.has('history') || changed.has('retryable')) {
+      mirror.set('history', { count: counts.history, retryable: downloads.retryable(), changes: historyChanges });
+    }
+
+    changed.clear();
+  }
+
+  downloads.onChange((part) => {
+    changed.add(part);
+    timer ??= setTimeout(send, SEND_INTERVAL);
+  });
+}
+
+/** What the notification of an emptied queue needs of the system and of the host window. */
+export interface EmptiedNotice {
+  /** Whether the host window is open and has the focus. */
+  focused: () => boolean;
+  /** Shows the system's notification of `title` and `body`, which calls `onClick` once clicked. */
+  show: (title: string, body: string, onClick: () => void) => void;
+  /** Brings the host window to the front, opening it if it is closed. */
+  open: () => void;
+}
+
+/**
+ * Tells the user in a notification of the system, once the queue of `downloads` is empty while the host window does not
+ * have the focus, how many of the items that ended since it was last empty were saved and how many not; a click on it
+ * brings the window to the front. Nothing when none was saved or failed, as when every item was cancelled.
+ */
+export function notifyWhenEmptied(downloads: Pick<Downloads, 'onEmptied'>, notice: EmptiedNotice): void {
+  downloads.onEmptied(({ finished, failed }) => {
+    if (finished + failed === 0 || notice.focused()) {
+      return;
+    }
+
+    const saved = `Saved: ${finished.toLocaleString('en-US')}.`;
+
+    notice.show(
+      'Downloads are over',
+      failed > 0 ? `${saved} Not saved: ${failed.toLocaleString('en-US')}.` : saved,
+      () => notice.open()
+    );
   });
 }
 
@@ -40,12 +94,19 @@ export function mirrorDownloads(mirror: Mirror, downloads: Pick<Downloads, 'queu
 export function handleDownloadCalls(
   ipcMain: Pick<IpcMain, 'handle'>,
   isHostFrame: (frame: WebFrameMain | null) => boolean,
-  downloads: Pick<Downloads, 'history' | 'cancel' | 'retry' | 'file'>,
+  downloads: Pick<Downloads, 'queue' | 'history' | 'cancel' | 'cancelAll' | 'retry' | 'retryAll' | 'file'>,
   reveal: (file: string) => Promise<boolean>
 ): void {
-  handleCall(ipcMain, 'downloads:history', isHostFrame, ({ before }) => downloads.history(before, HISTORY_PAGE));
+  handleCall(ipcMain, 'downloads:queue', isHostFrame, ({ page }) =>
+    downloads.queue(page * DOWNLOADS_PAGE, DOWNLOADS_PAGE)
+  );
+  handleCall(ipcMain, 'downloads:history', isHostFrame, ({ page }) =>
+    downloads.history(page * DOWNLOADS_PAGE, DOWNLOADS_PAGE)
+  );
   handleCall(ipcMain, 'downloads:cancel', isHostFrame, ({ id }) => downloads.cancel(id));
+  handleCall(ipcMain, 'downloads:cancel-all', isHostFrame, () => downloads.cancelAll());
   handleCall(ipcMain, 'downloads:retry', isHostFrame, ({ id }) => downloads.retry(id));
+  handleCall(ipcMain, 'downloads:retry-all', isHostFrame, () => downloads.retryAll());
   handleCall(ipcMain, 'downloads:reveal', isHostFrame, async ({ id }) => {
     const file = downloads.file(id);
 

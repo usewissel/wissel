@@ -16,3 +16,28 @@
 .progress {
   width: 100%;
 }
+
+.more {
+  align-self: center;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uu-space-s);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uu-space-s);
+  padding: var(--uu-space-l);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--uu-space-xs);
+  margin-top: var(--uu-space-s);
+}

@@ -295,7 +295,7 @@ describe('Internet Archive', () => {
   });
 
   it('tells the user how many files were queued when the queue takes no more, and writes no metadata', async () => {
-    const files = Array.from({ length: 1001 }, (_, index) => ({
+    const files = Array.from({ length: 10_001 }, (_, index) => ({
       name: `track${index}.mp3`,
       format: 'VBR MP3',
       source: 'derivative',
@@ -312,10 +312,10 @@ describe('Internet Archive', () => {
 
     expect(error).toMatchObject({
       name: 'Error',
-      message: 'The queue takes at most 1,000 downloads of a plugin at a time: 1000 of the 1001 files were queued',
+      message: 'The queue takes no more downloads of this plugin for now: 10000 of the 10001 files were queued',
       cause: { code: 'too-large' },
     });
-    expect(downloads).toHaveLength(1000);
+    expect(downloads).toHaveLength(10_000);
     expect(written).toEqual(new Map());
   });
 });

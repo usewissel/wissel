@@ -51,18 +51,6 @@ export interface StoredItem {
   endedAt?: number;
 }
 
-/** Where a page of the history starts: after the item `id`, which ended at `endedAt`. */
-export interface HistoryCursor {
-  endedAt: number;
-  id: number;
-}
-
-/** The items of a page of the history, and where the next page starts, if there is one. */
-export interface StoredHistoryPage {
-  items: StoredItem[];
-  next: HistoryCursor | null;
-}
-
 interface ItemRow {
   id: number;
   plugin_id: string;
@@ -103,8 +91,8 @@ export function insertItem(
   return Number(lastInsertRowid);
 }
 
-/** Ends the queued item `id` as `ending` tells, at `endedAt`. */
-export function endItem(database: DatabaseSync, id: number, ending: Ending, endedAt: number): void {
+/** Ends those of the items `ids` that are queued as `ending` tells, at `endedAt`, in one statement. */
+export function endItems(database: DatabaseSync, ids: readonly number[], ending: Ending, endedAt: number): void {
   const finished = ending.kind === 'finished' ? ending : undefined;
   const outcome =
     ending.kind === 'failed' ? ending.failure : ending.kind === 'stopped' ? { reason: ending.reason } : undefined;
@@ -113,10 +101,10 @@ export function endItem(database: DatabaseSync, id: number, ending: Ending, ende
     .prepare(
       `UPDATE downloads
        SET state = :state, saved_path = :savedPath, size = :size, outcome = :outcome, ended_at = :endedAt
-       WHERE id = :id AND state = 'queued'`
+       WHERE id IN (SELECT value FROM json_each(:ids)) AND state = 'queued'`
     )
     .run({
-      id,
+      ids: JSON.stringify(ids),
       state: ending.kind,
       savedPath: finished?.savedPath ?? null,
       size: finished?.size ?? null,
@@ -125,14 +113,36 @@ export function endItem(database: DatabaseSync, id: number, ending: Ending, ende
     });
 }
 
-/** Queues again, at `queuedAt`, the item `id`, which failed, was cancelled or stopped. */
-export function requeueItem(database: DatabaseSync, id: number, queuedAt: number): void {
+/** Queues again, at `queuedAt`, those of the items `ids` that failed, were cancelled or stopped, in one statement. */
+export function requeueItems(database: DatabaseSync, ids: readonly number[], queuedAt: number): void {
   database
     .prepare(
       `UPDATE downloads SET state = 'queued', outcome = NULL, ended_at = NULL, queued_at = :queuedAt
-       WHERE id = :id AND state IN ('failed', 'cancelled', 'stopped')`
+       WHERE id IN (SELECT value FROM json_each(:ids)) AND state IN ('failed', 'cancelled', 'stopped')`
     )
-    .run({ id, queuedAt });
+    .run({ ids: JSON.stringify(ids), queuedAt });
+}
+
+/** How many items of each plugin failed or stopped, for the plugins that have any. */
+export function countsToRetry(database: DatabaseSync): Map<string, number> {
+  const rows = database
+    .prepare(
+      `SELECT plugin_id, count(*) AS count FROM downloads WHERE state IN ('failed', 'stopped') GROUP BY plugin_id`
+    )
+    .all() as { plugin_id: string; count: number }[];
+
+  return new Map(rows.map((row) => [row.plugin_id, row.count]));
+}
+
+/** At most `limit` items of the plugin `plugin` that failed or stopped, in the order they were first queued. */
+export function itemsToRetry(database: DatabaseSync, plugin: string, limit: number): StoredItem[] {
+  const rows = database
+    .prepare(
+      `SELECT * FROM downloads WHERE plugin_id = :plugin AND state IN ('failed', 'stopped') ORDER BY id LIMIT :limit`
+    )
+    .all({ plugin, limit }) as unknown as ItemRow[];
+
+  return rows.map(itemOf);
 }
 
 /** Stops every item not over yet, as the app quit before it was, at `endedAt`. */
@@ -160,24 +170,29 @@ export function storedItem(database: DatabaseSync, id: number): StoredItem | und
 }
 
 /**
- * A page of at most `limit` items of the history, those that are over, the last to end first, starting after
- * `before`, or at the start of the history.
+ * At most `limit` items of the history, those that are over, the last to end first, from the `offset`-th on. The items
+ * skipped are counted in the index of the history's order alone, and only those given are read whole.
  */
-export function historyPage(database: DatabaseSync, before: HistoryCursor | null, limit: number): StoredHistoryPage {
-  const after = before === null ? '' : 'AND (ended_at, id) < (:endedAt, :id)';
+export function historyPage(database: DatabaseSync, offset: number, limit: number): StoredItem[] {
   const rows = database
     .prepare(
-      `SELECT * FROM downloads WHERE ended_at IS NOT NULL ${after}
-       ORDER BY ended_at DESC, id DESC LIMIT :limit`
+      `SELECT * FROM downloads WHERE id IN (
+         SELECT id FROM downloads WHERE ended_at IS NOT NULL ORDER BY ended_at DESC, id DESC LIMIT :limit OFFSET :offset
+       )
+       ORDER BY ended_at DESC, id DESC`
     )
-    .all({ ...before, limit: limit + 1 }) as unknown as ItemRow[];
-  const items = rows.slice(0, limit).map(itemOf);
-  const last = items.at(-1);
+    .all({ offset, limit }) as unknown as ItemRow[];
 
-  return {
-    items,
-    next: rows.length > limit && last?.endedAt !== undefined ? { endedAt: last.endedAt, id: last.id } : null,
+  return rows.map(itemOf);
+}
+
+/** How many items the history holds: those that are over. */
+export function countHistory(database: DatabaseSync): number {
+  const { count } = database.prepare('SELECT count(*) AS count FROM downloads WHERE ended_at IS NOT NULL').get() as {
+    count: number;
   };
+
+  return count;
 }
 
 /** Those of `keys` that name a finished item of the plugin `plugin`, in their order. */

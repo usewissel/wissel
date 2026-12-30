@@ -7,11 +7,11 @@ import type { Plugins } from '../plugins';
 import type { Runtime } from '../runtime';
 import type { Settings } from '../settings';
 import type { SignIn } from '../signin';
-import { hostWebContents, isHostFrame } from '../window';
+import { hostWebContents, hostWindowFocused, isHostFrame, showHostWindow, showNotification } from '../window';
 
 import { handleCall } from './calls';
 import { pluginDialogs } from './dialogs';
-import { handleDownloadCalls, mirrorDownloads } from './downloads';
+import { handleDownloadCalls, mirrorDownloads, notifyWhenEmptied } from './downloads';
 import { handleLinkCalls } from './links';
 import { createMirror } from './mirror';
 import { handlePickerCalls, mirrorPickers } from './pickers';
@@ -34,9 +34,10 @@ interface IpcModules {
 
 /**
  * Registers the calls of the host interface and starts the state it mirrors, whose changes go to the host window
- * alone. Called once, when the app is ready.
+ * alone, and the notification of an emptied download queue. Called once, when the app is ready.
  */
 export function registerIpc({ plugins, matching, runtime, picker, downloads, settings, signIn }: IpcModules): void {
+  const counts = downloads.counts();
   const mirror = createMirror(
     {
       app: { name: app.getName(), version: app.getVersion() },
@@ -45,9 +46,9 @@ export function registerIpc({ plugins, matching, runtime, picker, downloads, set
       pickers: picker.open(),
       remembered: picker.remembered(),
       signIns: signIn.requests(),
-      downloads: downloads.queue(),
+      queue: { count: counts.queue, changes: 0 },
       transfers: downloads.transfers(),
-      history: 0,
+      history: { count: counts.history, retryable: downloads.retryable(), changes: 0 },
     },
     (change) => hostWebContents()?.send('state:changed', change)
   );
@@ -57,6 +58,7 @@ export function registerIpc({ plugins, matching, runtime, picker, downloads, set
   mirrorPickers(mirror, picker);
   mirrorSignIns(mirror, signIn);
   mirrorDownloads(mirror, downloads);
+  notifyWhenEmptied(downloads, { focused: hostWindowFocused, show: showNotification, open: showHostWindow });
   handleCall(ipcMain, 'state:snapshot', isHostFrame, () => mirror.snapshot());
   handlePluginCalls(ipcMain, isHostFrame, { plugins, signIn }, pluginDialogs);
   handleLinkCalls(ipcMain, isHostFrame, matching);

@@ -152,7 +152,15 @@
       "assemblingShare": "Putting it together: {{share}}",
       "assemblingLabel": "Putting {{title}} together",
       "cancel": "Cancel",
-      "cancelLabel": "Cancel the download of {{title}}"
+      "cancelLabel": "Cancel the download of {{title}}",
+      "more": "Show more",
+      "cancelAll": "Cancel all",
+      "cancelling": {
+        "title": "Cancel every download in the queue?",
+        "text": "Downloads in the queue: {{count}}. They stop and go to the history as cancelled. Retry all leaves cancelled downloads be; each can still be retried on its own.",
+        "confirm": "Cancel all",
+        "keep": "Keep them"
+      }
     },
     "history": {
       "label": "History",
@@ -187,7 +195,12 @@
       "retry": "Retry",
       "retryLabel": "Download {{title}} again",
       "unavailable": "{{name}} cannot run now.",
-      "more": "Show more"
+      "full": "The queue holds as many downloads of {{name}} as it takes.",
+      "more": "Show more",
+      "retryAll": "Retry all ({{count}})",
+      "retryAllLabel": "Download again every download that failed or stopped: {{count}}",
+      "retried": "Queued again: {{queued}}.",
+      "retriedLeft": "Queued again: {{queued}}. The queue took no more, and {{left}} are left as they were."
     }
   }
 }

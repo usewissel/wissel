@@ -29,9 +29,9 @@ function snapshotAt(revision: number, value = app): StateSnapshot {
     pickers: { revision, value: [] },
     remembered: { revision, value: [] },
     signIns: { revision, value: [] },
-    downloads: { revision, value: [] },
+    queue: { revision, value: { count: 0, changes: 0 } },
     transfers: { revision, value: [] },
-    history: { revision, value: 0 },
+    history: { revision, value: { count: 0, retryable: 0, changes: 0 } },
   };
 }
 
@@ -73,9 +73,9 @@ describe('connectMirror', () => {
       pickers: [],
       remembered: [],
       signIns: [],
-      downloads: [],
+      queue: { count: 0, changes: 0 },
       transfers: [],
-      history: 0,
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 
@@ -105,9 +105,9 @@ describe('connectMirror', () => {
       pickers: [],
       remembered: [],
       signIns: [],
-      downloads: [],
+      queue: { count: 0, changes: 0 },
       transfers: [],
-      history: 0,
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 
@@ -125,9 +125,9 @@ describe('connectMirror', () => {
       pickers: [],
       remembered: [],
       signIns: [],
-      downloads: [],
+      queue: { count: 0, changes: 0 },
       transfers: [],
-      history: 0,
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 
@@ -148,9 +148,9 @@ describe('connectMirror', () => {
       pickers: [],
       remembered: [],
       signIns: [],
-      downloads: [],
+      queue: { count: 0, changes: 0 },
       transfers: [],
-      history: 0,
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 
@@ -171,9 +171,9 @@ describe('connectMirror', () => {
       pickers: [],
       remembered: [],
       signIns: [],
-      downloads: [],
+      queue: { count: 0, changes: 0 },
       transfers: [],
-      history: 0,
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 
@@ -193,9 +193,9 @@ describe('connectMirror', () => {
       pickers: [],
       remembered: [],
       signIns: [],
-      downloads: [],
+      queue: { count: 0, changes: 0 },
       transfers: [],
-      history: 0,
+      history: { count: 0, retryable: 0, changes: 0 },
     });
   });
 });

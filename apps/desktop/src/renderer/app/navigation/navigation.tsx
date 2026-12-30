@@ -19,7 +19,7 @@ export interface NavigationProps {
  */
 export function Navigation({ screen, onChange }: NavigationProps) {
   const { t } = useTranslation();
-  const queued = useHostStore((state) => state.downloads.length);
+  const queued = useHostStore((state) => state.queue.count);
   const waiting = useHostStore((state) => state.pickers.length > 0);
 
   return (

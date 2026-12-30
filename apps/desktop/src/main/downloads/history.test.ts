@@ -4,12 +4,15 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../storage';
 
 import {
+  countHistory,
+  countsToRetry,
   downloadedKeys,
-  endItem,
+  endItems,
   hasItems,
   historyPage,
   insertItem,
-  requeueItem,
+  itemsToRetry,
+  requeueItems,
   setThumbnail,
   stopUnfinished,
   storedItem,
@@ -75,7 +78,7 @@ describe('the history of downloads', () => {
   ])('ends an item as %j, and reads the ending back', (ending) => {
     const id = queued();
 
-    endItem(database, id, ending, 2000);
+    endItems(database, [id], ending, 2000);
 
     expect(storedItem(database, id)).toMatchObject({ state: ending, endedAt: 2000 });
   });
@@ -83,20 +86,32 @@ describe('the history of downloads', () => {
   it('ends only an item that is queued', () => {
     const id = queued();
 
-    endItem(database, id, FINISHED, 2000);
-    endItem(database, id, { kind: 'cancelled' }, 3000);
+    endItems(database, [id], FINISHED, 2000);
+    endItems(database, [id], { kind: 'cancelled' }, 3000);
 
     expect(storedItem(database, id)).toMatchObject({ state: FINISHED, endedAt: 2000 });
+  });
+
+  it('ends several items at once, those of them that are queued', () => {
+    const [first, over, last, other] = [queued(), queued(), queued(), queued()];
+    const stopped = { kind: 'stopped', reason: 'plugin' } as const;
+
+    endItems(database, [over], FINISHED, 2000);
+    endItems(database, [first, over, last], stopped, 3000);
+
+    expect(storedItem(database, first)).toMatchObject({ state: stopped, endedAt: 3000 });
+    expect(storedItem(database, over)).toMatchObject({ state: FINISHED, endedAt: 2000 });
+    expect(storedItem(database, last)).toMatchObject({ state: stopped, endedAt: 3000 });
+    expect(storedItem(database, other)).toMatchObject({ state: { kind: 'queued' } });
   });
 
   it('queues again an item that did not finish, without how it ended, and no item that finished', () => {
     const failed = queued();
     const finished = queued();
 
-    endItem(database, failed, { kind: 'stopped', reason: 'quit' }, 2000);
-    endItem(database, finished, FINISHED, 2000);
-    requeueItem(database, failed, 3000);
-    requeueItem(database, finished, 3000);
+    endItems(database, [failed], { kind: 'stopped', reason: 'quit' }, 2000);
+    endItems(database, [finished], FINISHED, 2000);
+    requeueItems(database, [failed, finished], 3000);
 
     expect(storedItem(database, failed)).toEqual(
       expect.objectContaining({ state: { kind: 'queued' }, queuedAt: 3000 })
@@ -105,11 +120,50 @@ describe('the history of downloads', () => {
     expect(storedItem(database, finished)).toMatchObject({ state: FINISHED, queuedAt: 1000 });
   });
 
+  describe('the items to retry', () => {
+    const failure: Ending = { kind: 'failed', failure: { kind: 'network', message: 'net::ERR_FAILED' } };
+    const stopped: Ending = { kind: 'stopped', reason: 'quit' };
+
+    it('counts the items of each plugin that failed or stopped, and not those cancelled, finished or queued', () => {
+      endItems(database, [queued(), queued()], failure, 2000);
+      endItems(database, [queued()], stopped, 2000);
+      endItems(database, [queued()], { kind: 'cancelled' }, 2000);
+      endItems(database, [queued()], FINISHED, 2000);
+      queued();
+      endItems(database, [queued({ plugin: 'example.gallery' })], stopped, 2000);
+
+      expect(countsToRetry(database)).toEqual(
+        new Map([
+          [PLUGIN, 3],
+          ['example.gallery', 1],
+        ])
+      );
+    });
+
+    it('gives the items of a plugin that failed or stopped, in the order they were first queued, at most so many', () => {
+      const [first, cancelled, second, other, third] = [
+        queued(),
+        queued(),
+        queued(),
+        queued({ plugin: 'example.gallery' }),
+        queued(),
+      ];
+
+      endItems(database, [third], stopped, 2000);
+      endItems(database, [first, second, other], failure, 3000);
+      endItems(database, [cancelled], { kind: 'cancelled' }, 3000);
+
+      expect(itemsToRetry(database, PLUGIN, 10).map((item) => item.id)).toEqual([first, second, third]);
+      expect(itemsToRetry(database, PLUGIN, 2)).toEqual([storedItem(database, first), storedItem(database, second)]);
+      expect(itemsToRetry(database, 'example.gallery', 10).map((item) => item.id)).toEqual([other]);
+    });
+  });
+
   it('stops every item not over yet as the app quit, and leaves those over', () => {
     const waiting = queued();
     const finished = queued();
 
-    endItem(database, finished, FINISHED, 2000);
+    endItems(database, [finished], FINISHED, 2000);
     stopUnfinished(database, 5000);
 
     expect(storedItem(database, waiting)).toMatchObject({ state: { kind: 'stopped', reason: 'quit' }, endedAt: 5000 });
@@ -151,7 +205,7 @@ describe('the history of downloads', () => {
       const endings = [10, 30, 20, 30, 40].map((endedAt) => {
         const id = queued();
 
-        endItem(database, id, { kind: 'cancelled' }, endedAt);
+        endItems(database, [id], { kind: 'cancelled' }, endedAt);
 
         return id;
       });
@@ -159,32 +213,39 @@ describe('the history of downloads', () => {
 
       queued();
 
-      const first = historyPage(database, null, 2);
-      const second = historyPage(database, first.next, 2);
-      const third = historyPage(database, second.next, 2);
-
-      expect(first.items.map((item) => item.id)).toEqual([at40, laterAt30]);
-      expect(first.next).toEqual({ endedAt: 30, id: laterAt30 });
-      expect(second.items.map((item) => item.id)).toEqual([at30, at20]);
-      expect(third.items.map((item) => item.id)).toEqual([at10]);
-      expect(third.next).toBeNull();
+      expect(historyPage(database, 0, 2).map((item) => item.id)).toEqual([at40, laterAt30]);
+      expect(historyPage(database, 2, 2).map((item) => item.id)).toEqual([at30, at20]);
+      expect(historyPage(database, 4, 2).map((item) => item.id)).toEqual([at10]);
+      expect(historyPage(database, 6, 2)).toEqual([]);
+      expect(historyPage(database, 1, 3).map((item) => item.id)).toEqual([laterAt30, at30, at20]);
     });
 
-    it('tells no next page after a page that ends the history exactly', () => {
-      endItem(database, queued(), { kind: 'cancelled' }, 10);
-      endItem(database, queued(), { kind: 'cancelled' }, 20);
+    it('gives the items of a page whole', () => {
+      const id = queued({ key: 'film', title: 'A film' });
 
-      expect(historyPage(database, null, 2).next).toBeNull();
+      endItems(database, [id], FINISHED, 2000);
+
+      expect(historyPage(database, 0, 1)).toEqual([storedItem(database, id)]);
     });
+  });
+
+  it('counts the items of the history, and not those of the queue', () => {
+    expect(countHistory(database)).toBe(0);
+
+    endItems(database, [queued()], FINISHED, 2000);
+    endItems(database, [queued()], { kind: 'cancelled' }, 3000);
+    queued();
+
+    expect(countHistory(database)).toBe(2);
   });
 
   describe('downloadedKeys', () => {
     it("tells those of the keys that name a finished item of the plugin, in the keys' order", () => {
-      endItem(database, queued({ key: 'a' }), FINISHED, 2000);
-      endItem(database, queued({ key: 'a' }), FINISHED, 2000);
-      endItem(database, queued({ key: 'b' }), { kind: 'cancelled' }, 2000);
+      endItems(database, [queued({ key: 'a' })], FINISHED, 2000);
+      endItems(database, [queued({ key: 'a' })], FINISHED, 2000);
+      endItems(database, [queued({ key: 'b' })], { kind: 'cancelled' }, 2000);
       queued({ key: 'c' });
-      endItem(database, queued({ plugin: 'example.gallery', key: 'd' }), FINISHED, 2000);
+      endItems(database, [queued({ plugin: 'example.gallery', key: 'd' })], FINISHED, 2000);
 
       expect(downloadedKeys(database, PLUGIN, ['d', 'c', 'a', 'b', 'x', 'a'])).toEqual(['a', 'a']);
       expect(downloadedKeys(database, PLUGIN, [])).toEqual([]);

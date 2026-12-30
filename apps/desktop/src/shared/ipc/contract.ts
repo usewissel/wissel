@@ -2,9 +2,9 @@ import * as z from 'zod';
 
 import {
   downloadItemSchema,
-  historyCursorSchema,
+  downloadsPageSchema,
   historyPageSchema,
-  queuedItemSchema,
+  queuePageSchema,
   transferSchema,
 } from './downloads';
 import { isWebLink, MAX_LINK_LENGTH } from './links';
@@ -28,12 +28,22 @@ const rememberedSchema = z.array(rememberedChoiceSchema);
 
 const signInsSchema = z.array(signInRequestSchema);
 
-const downloadsSchema = z.array(queuedItemSchema);
+const countSchema = z.number().int().nonnegative();
+
+/**
+ * How many items the download queue holds, and a number that grows whenever the queue changes, an item starting or its
+ * thumbnail coming included, at which the interface asks for the pages it shows again.
+ */
+const queueSchema = z.object({ count: countSchema, changes: countSchema });
 
 const transfersSchema = z.array(transferSchema);
 
-/** A number that grows whenever the history of downloads changes, at which the interface asks for its pages again. */
-const historySchema = z.number().int().nonnegative();
+/**
+ * How many items the history of downloads holds; how many of them retrying every item would queue again, those that
+ * failed or stopped of the plugins that may run now; and a number that grows whenever the history changes, at which the
+ * interface asks for the pages it shows again.
+ */
+const historySchema = z.object({ count: countSchema, retryable: countSchema, changes: countSchema });
 
 /** The state of the main process that the interface mirrors, by slice, each with the revision of its last change. */
 const stateSnapshotSchema = z.object({
@@ -48,11 +58,11 @@ const stateSnapshotSchema = z.object({
   remembered: z.object({ revision: revisionSchema, value: rememberedSchema }),
   /** The plugins' requests that the user sign in, waiting now, in the order the plugins made them. */
   signIns: z.object({ revision: revisionSchema, value: signInsSchema }),
-  /** The items of the download queue, in the order they were queued. */
-  downloads: z.object({ revision: revisionSchema, value: downloadsSchema }),
-  /** How far the items downloading have got, told at most every 100 ms. */
+  /** The download queue, counted; its items come a page at a time. */
+  queue: z.object({ revision: revisionSchema, value: queueSchema }),
+  /** How far the items downloading have got. */
   transfers: z.object({ revision: revisionSchema, value: transfersSchema }),
-  /** The changes to the history of downloads, counted. */
+  /** The history of downloads, counted; its items come a page at a time. */
   history: z.object({ revision: revisionSchema, value: historySchema }),
 });
 
@@ -64,7 +74,7 @@ const stateChangeSchema = z.discriminatedUnion('slice', [
   z.object({ slice: z.literal('pickers'), revision: revisionSchema, value: pickersSchema }),
   z.object({ slice: z.literal('remembered'), revision: revisionSchema, value: rememberedSchema }),
   z.object({ slice: z.literal('signIns'), revision: revisionSchema, value: signInsSchema }),
-  z.object({ slice: z.literal('downloads'), revision: revisionSchema, value: downloadsSchema }),
+  z.object({ slice: z.literal('queue'), revision: revisionSchema, value: queueSchema }),
   z.object({ slice: z.literal('transfers'), revision: revisionSchema, value: transfersSchema }),
   z.object({ slice: z.literal('history'), revision: revisionSchema, value: historySchema }),
 ]);
@@ -123,18 +133,28 @@ export const calls = {
   },
   /** Forgets the answer remembered for the plugin under the question. */
   'pickers:forget': { args: z.strictObject({ id: z.string(), rememberAs: z.string() }), result: z.void() },
-  /** A page of 50 items of the history of downloads, the last to end first, after the cursor, or from the start. */
-  'downloads:history': {
-    args: z.strictObject({ before: historyCursorSchema.nullable() }),
-    result: historyPageSchema,
-  },
+  /** A page of the download queue, by its number from 0: `DOWNLOADS_PAGE` items, in the order they were queued. */
+  'downloads:queue': { args: downloadsPageSchema, result: queuePageSchema },
+  /** A page of the history of downloads, by its number from 0: `DOWNLOADS_PAGE` items, the last to end first. */
+  'downloads:history': { args: downloadsPageSchema, result: historyPageSchema },
   /** Cancels the item of the download queue; an item no longer in the queue is let be. */
   'downloads:cancel': { args: downloadItemSchema, result: z.void() },
+  /** Cancels every item of the download queue. */
+  'downloads:cancel-all': { args: z.undefined(), result: z.void() },
   /**
-   * Queues again from the start the item that failed, was cancelled or stopped, if its plugin may run now; `unavailable`
-   * if it may not.
+   * Queues again from the start the item that failed, was cancelled or stopped, if its plugin may run now and the queue
+   * takes one more item of it; `unavailable` if its plugin may not run, `full` if the queue holds the most of its items.
    */
-  'downloads:retry': { args: downloadItemSchema, result: z.enum(['queued', 'unavailable']) },
+  'downloads:retry': { args: downloadItemSchema, result: z.enum(['queued', 'unavailable', 'full']) },
+  /**
+   * Queues again from the start the items that failed or stopped of every plugin that may run now, as many of each
+   * plugin's as the queue takes, in the order they were first queued: how many were queued, and how many the queue did
+   * not take.
+   */
+  'downloads:retry-all': {
+    args: z.undefined(),
+    result: z.object({ queued: countSchema, left: countSchema }),
+  },
   /** Shows the saved file of the finished item in the system's file manager; `missing` if it is no longer there. */
   'downloads:reveal': { args: downloadItemSchema, result: z.enum(['shown', 'missing']) },
   /**

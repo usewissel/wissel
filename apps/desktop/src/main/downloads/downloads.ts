@@ -12,17 +12,20 @@ import type { Postprocess } from '../postprocess';
 import { createDownloadFolders } from './files';
 import type { PartialFile } from './files';
 import {
+  countHistory,
+  countsToRetry,
   downloadedKeys,
-  endItem,
+  endItems,
   hasItems,
   historyPage,
   insertItem,
-  requeueItem,
+  itemsToRetry,
+  requeueItems,
   setThumbnail,
   stopUnfinished,
   storedItem,
 } from './history';
-import type { Ending, Failure, HistoryCursor, StoredItem, ThumbnailType } from './history';
+import type { Ending, Failure, StoredItem, ThumbnailType } from './history';
 import { fetchPlaylist, fetchSegments, playlistAddresses } from './hls';
 import type { HlsFetch } from './hls';
 import { PlaylistError } from './playlist';
@@ -92,14 +95,32 @@ export interface HistoryItem {
   ending: Ending;
 }
 
-/** The items of a page of the history, and where the next page starts, if there is one. */
-export interface HistoryPage {
-  items: HistoryItem[];
-  next: HistoryCursor | null;
+/** How many items the queue holds, and how many the history holds. */
+export interface DownloadCounts {
+  queue: number;
+  history: number;
 }
 
-/** What changed: the items of the queue, the progress of those downloading, or the history. */
-export type DownloadsPart = 'queue' | 'transfers' | 'history';
+/** How many items retrying every item queued again, and how many of those it would retry the queue did not take. */
+export interface RetriedItems {
+  queued: number;
+  left: number;
+}
+
+/**
+ * How the items that ended since the queue was last empty ended: how many finished, and how many failed or stopped;
+ * those cancelled are not counted.
+ */
+export interface EmptiedQueue {
+  finished: number;
+  failed: number;
+}
+
+/**
+ * What changed: the items of the queue, the progress of those downloading, the history, or which items of the history
+ * may be retried, as plugins come to run or no longer may.
+ */
+export type DownloadsPart = 'queue' | 'transfers' | 'history' | 'retryable';
 
 /** The host's download queue, its history, and the files plugins write. */
 export interface Downloads {
@@ -113,24 +134,42 @@ export interface Downloads {
   downloaded(plugin: string, keys: readonly string[]): string[];
   /** Writes a text file of the plugin `plugin` in its download folder (`ctx.files.write`). */
   write(plugin: string, path: string, content: string, signal: AbortSignal): Promise<void>;
-  /** The items of the queue, in the order they were queued. */
-  queue(): QueuedItem[];
+  /** At most `limit` items of the queue, in the order they were queued, from the `offset`-th on. */
+  queue(offset: number, limit: number): QueuedItem[];
   /** The progress of the items downloading, in the order they were queued. */
   transfers(): Transfer[];
-  /** A page of at most `limit` items of the history, the last to end first, after `before`, or from the start. */
-  history(before: HistoryCursor | null, limit: number): HistoryPage;
+  /** At most `limit` items of the history, the last to end first, from the `offset`-th on. */
+  history(offset: number, limit: number): HistoryItem[];
+  /** How many items the queue and the history hold. */
+  counts(): DownloadCounts;
   /**
    * Calls `listener` with what changed after every change, the progress of the items downloading at most every 100
    * ms, until the returned function is called.
    */
   onChange(listener: (part: DownloadsPart) => void): () => void;
+  /**
+   * Calls `listener` with how the items that ended since the queue was last empty ended, whenever an item ending leaves
+   * the queue empty, until the returned function is called.
+   */
+  onEmptied(listener: (emptied: EmptiedQueue) => void): () => void;
   /** Cancels the item `id` of the queue; an item no longer in the queue is let be. */
   cancel(id: number): void;
+  /** Cancels every item of the queue: those waiting at once, in one change, those downloading as their downloads stop. */
+  cancelAll(): void;
   /**
-   * Queues again from the start the item `id`, which failed, was cancelled or stopped, if its plugin may run now;
-   * `unavailable` if it may not. An item already queued again is let be. Throws for an item that finished, or none.
+   * Queues again from the start the item `id`, which failed, was cancelled or stopped, if its plugin may run now and the
+   * queue takes one more item of it: `unavailable` if its plugin may not run, `full` if the queue holds the most items of
+   * the plugin it holds. An item already queued again is let be. Throws for an item that finished, or none.
    */
-  retry(id: number): 'queued' | 'unavailable';
+  retry(id: number): 'queued' | 'unavailable' | 'full';
+  /**
+   * Queues again from the start the items that failed or stopped of every plugin that may run now, as many of each
+   * plugin's as the queue takes, at the end of the queue in the order they were first queued: in one statement of the
+   * database and one change. Those cancelled are let be.
+   */
+  retryAll(): RetriedItems;
+  /** How many items of the history may be retried all at once now: those that failed or stopped, of plugins that may run. */
+  retryable(): number;
   /** The absolute path the item `id` was saved at, if it finished. */
   file(id: number): string | undefined;
   /** The thumbnail kept for the item `id`, if it has one and its file is still there. */
@@ -227,7 +266,15 @@ export function createDownloads({
 }: DownloadsOptions): Downloads {
   const folders = createDownloadFolders({ root, mark });
   const entries: Entry[] = [];
+  const entriesById = new Map<number, Entry>();
+  /** How many items of each plugin the queue holds, for the plugins it holds any of. */
+  const queuedByPlugin = new Map<string, number>();
+  /** The entries downloading, in the order they started, which is the order they were queued. */
+  const running = new Set<Entry>();
   const listeners = new Set<(part: DownloadsPart) => void>();
+  const emptiedListeners = new Set<(emptied: EmptiedQueue) => void>();
+  /** How the items that ended since the queue was last empty ended. */
+  let since: EmptiedQueue = { finished: 0, failed: 0 };
   const wantedThumbnails: WantedThumbnail[] = [];
   const thumbnailFetches = new AbortController();
   let fetchingThumbnails = 0;
@@ -235,6 +282,9 @@ export function createDownloads({
   let closed = false;
 
   stopUnfinished(database, Date.now());
+
+  /** How many items the history holds, counted as items end and are queued again. */
+  let historyCount = countHistory(database);
 
   if (hasItems(database)) {
     // A clearing that fails is tried again at the first access to the root.
@@ -246,21 +296,81 @@ export function createDownloads({
       return;
     }
 
-    for (const entry of [...entries]) {
-      const sites = plugins.runnable(entry.plugin)?.sites;
+    const ending: Ending = { kind: 'stopped', reason: 'plugin' };
+    const sitesByPlugin = new Map<string, readonly string[] | undefined>();
+    const waiting: Entry[] = [];
+
+    for (const entry of entries) {
+      if (!sitesByPlugin.has(entry.plugin)) {
+        sitesByPlugin.set(entry.plugin, plugins.runnable(entry.plugin)?.sites);
+      }
+
+      const sites = sitesByPlugin.get(entry.plugin);
       const ahead = entry.transfer ? addressesAhead(entry, entry.transfer) : [];
 
-      if (sites === undefined || ahead.some((url) => !sitesAllow(sites, new URL(url).hostname))) {
-        stop(entry, { kind: 'stopped', reason: 'plugin' });
+      if (sites !== undefined && ahead.every((url) => sitesAllow(sites, new URL(url).hostname))) {
+        continue;
+      }
+
+      if (entry.transfer) {
+        entry.transfer.controller.abort(ending);
+      } else {
+        waiting.push(entry);
       }
     }
 
+    endWaiting(waiting, ending);
+    notify('retryable');
     pump();
   });
+
+  /** Puts `entry` at the end of the queue. */
+  function add(entry: Entry): void {
+    entries.push(entry);
+    entriesById.set(entry.id, entry);
+    queuedByPlugin.set(entry.plugin, (queuedByPlugin.get(entry.plugin) ?? 0) + 1);
+  }
+
+  /** Lets go of `entry`, which has already been taken out of `entries`. */
+  function forget(entry: Entry): void {
+    const queued = (queuedByPlugin.get(entry.plugin) ?? 0) - 1;
+
+    entriesById.delete(entry.id);
+    running.delete(entry);
+
+    if (queued > 0) {
+      queuedByPlugin.set(entry.plugin, queued);
+    } else {
+      queuedByPlugin.delete(entry.plugin);
+    }
+  }
 
   function notify(part: DownloadsPart): void {
     for (const listener of listeners) {
       listener(part);
+    }
+  }
+
+  /** Counts `count` items more that ended as `ending`, and tells the listeners once that leaves the queue empty. */
+  function counted(ending: Ending, count: number): void {
+    if (ending.kind === 'finished') {
+      since.finished += count;
+    }
+
+    if (ending.kind === 'failed' || ending.kind === 'stopped') {
+      since.failed += count;
+    }
+
+    if (entries.length > 0) {
+      return;
+    }
+
+    const emptied = since;
+
+    since = { finished: 0, failed: 0 };
+
+    for (const listener of emptiedListeners) {
+      listener(emptied);
     }
   }
 
@@ -273,14 +383,52 @@ export function createDownloads({
 
   /** Ends `entry` as `ending` tells, and takes it out of the queue. */
   function ended(entry: Entry, ending: Ending): void {
-    endItem(database, entry.id, ending, Date.now());
+    endItems(database, [entry.id], ending, Date.now());
     entries.splice(entries.indexOf(entry), 1);
+    forget(entry);
+    historyCount += 1;
     notify('queue');
     notify('history');
 
     if (entry.transfer) {
       notify('transfers');
     }
+
+    counted(ending, 1);
+  }
+
+  /**
+   * Ends as `ending` tells the entries `waiting`, none of which is downloading, and takes them out of the queue: in one
+   * statement of the database, and one change of the queue and of the history.
+   */
+  function endWaiting(waiting: readonly Entry[], ending: Ending): void {
+    if (waiting.length === 0) {
+      return;
+    }
+
+    const over = new Set(waiting);
+    let kept = 0;
+
+    endItems(
+      database,
+      waiting.map((entry) => entry.id),
+      ending,
+      Date.now()
+    );
+
+    for (const entry of entries) {
+      if (!over.has(entry)) {
+        entries[kept] = entry;
+        kept += 1;
+      }
+    }
+
+    entries.length = kept;
+    waiting.forEach(forget);
+    historyCount += waiting.length;
+    notify('queue');
+    notify('history');
+    counted(ending, waiting.length);
   }
 
   /** Ends `entry` as `ending` tells: at once while it waits for its turn, once its download stops while it runs. */
@@ -294,16 +442,13 @@ export function createDownloads({
 
   /** Starts the items waiting for their turn, in their order, while fewer than three are downloading. */
   function pump(): void {
-    let running = entries.filter((entry) => entry.transfer).length;
-
     for (const entry of entries) {
-      if (running >= RUNNING) {
+      if (running.size >= RUNNING) {
         break;
       }
 
       if (!entry.transfer) {
         start(entry);
-        running += 1;
       }
     }
   }
@@ -313,6 +458,7 @@ export function createDownloads({
     const { signal } = transfer.controller;
 
     entry.transfer = transfer;
+    running.add(entry);
     notify('queue');
     notify('transfers');
 
@@ -576,7 +722,7 @@ export function createDownloads({
     await writeFile(join(thumbnails, String(id)), fetched.bytes);
     setThumbnail(database, id, fetched.type);
 
-    const entry = entries.find((candidate) => candidate.id === id);
+    const entry = entriesById.get(id);
 
     if (entry) {
       entry.thumbnail = true;
@@ -598,7 +744,7 @@ export function createDownloads({
         });
       }
 
-      if (entries.filter((entry) => entry.plugin === plugin).length >= MAX_QUEUED_DOWNLOADS) {
+      if ((queuedByPlugin.get(plugin) ?? 0) >= MAX_QUEUED_DOWNLOADS) {
         throw createHostError({
           code: 'too-large',
           message: `ctx.downloads.enqueue was refused: the queue holds at most ${MAX_QUEUED_DOWNLOADS} downloads of a plugin that are not over`,
@@ -616,7 +762,7 @@ export function createDownloads({
         queuedAt: Date.now(),
       });
 
-      entries.push({
+      add({
         id,
         plugin,
         ...(request.title !== undefined && { title: request.title }),
@@ -636,8 +782,8 @@ export function createDownloads({
     },
     downloaded: (plugin, keys) => downloadedKeys(database, plugin, keys),
     write: (plugin, path, content, signal) => folders.write(plugin, path, content, signal),
-    queue: () =>
-      entries.map(({ id, plugin, title, path, thumbnail, transfer }) => ({
+    queue: (offset, limit) =>
+      entries.slice(offset, offset + limit).map(({ id, plugin, title, path, thumbnail, transfer }) => ({
         id,
         plugin,
         ...(title !== undefined && { title }),
@@ -646,7 +792,7 @@ export function createDownloads({
         downloading: transfer !== undefined,
       })),
     transfers: () =>
-      entries.flatMap(({ id, transfer }) =>
+      [...running].flatMap(({ id, transfer }) =>
         transfer
           ? [
               {
@@ -660,11 +806,8 @@ export function createDownloads({
             ]
           : []
       ),
-    history(before, limit) {
-      const page = historyPage(database, before, limit);
-
-      return { items: page.items.map(historyItemOf), next: page.next };
-    },
+    history: (offset, limit) => historyPage(database, offset, limit).map(historyItemOf),
+    counts: () => ({ queue: entries.length, history: historyCount }),
     onChange(listener) {
       listeners.add(listener);
 
@@ -672,12 +815,31 @@ export function createDownloads({
         listeners.delete(listener);
       };
     },
+    onEmptied(listener) {
+      emptiedListeners.add(listener);
+
+      return () => {
+        emptiedListeners.delete(listener);
+      };
+    },
     cancel(id) {
-      const entry = entries.find((candidate) => candidate.id === id);
+      const entry = entriesById.get(id);
 
       if (entry) {
         stop(entry, { kind: 'cancelled' });
       }
+    },
+    cancelAll() {
+      const ending: Ending = { kind: 'cancelled' };
+
+      for (const entry of running) {
+        entry.transfer?.controller.abort(ending);
+      }
+
+      endWaiting(
+        entries.filter((entry) => !entry.transfer),
+        ending
+      );
     },
     retry(id) {
       const item = storedItem(database, id);
@@ -698,13 +860,62 @@ export function createDownloads({
         return 'unavailable';
       }
 
-      requeueItem(database, id, Date.now());
-      entries.push(entryOf(item));
+      if ((queuedByPlugin.get(item.plugin) ?? 0) >= MAX_QUEUED_DOWNLOADS) {
+        return 'full';
+      }
+
+      requeueItems(database, [id], Date.now());
+      add(entryOf(item));
+      historyCount -= 1;
       notify('queue');
       notify('history');
       pump();
 
       return 'queued';
+    },
+    retryAll() {
+      const retried: StoredItem[] = [];
+      let left = 0;
+
+      for (const [plugin, count] of countsToRetry(database)) {
+        if (plugins.runnable(plugin)) {
+          const room = MAX_QUEUED_DOWNLOADS - (queuedByPlugin.get(plugin) ?? 0);
+          const items = room > 0 ? itemsToRetry(database, plugin, room) : [];
+
+          for (const item of items) {
+            retried.push(item);
+          }
+
+          left += count - items.length;
+        }
+      }
+
+      if (retried.length > 0) {
+        retried.sort((first, second) => first.id - second.id);
+        requeueItems(
+          database,
+          retried.map((item) => item.id),
+          Date.now()
+        );
+        retried.forEach((item) => add(entryOf(item)));
+        historyCount -= retried.length;
+        notify('queue');
+        notify('history');
+        pump();
+      }
+
+      return { queued: retried.length, left };
+    },
+    retryable() {
+      let count = 0;
+
+      for (const [plugin, items] of countsToRetry(database)) {
+        if (plugins.runnable(plugin)) {
+          count += items;
+        }
+      }
+
+      return count;
     },
     file(id) {
       const item = storedItem(database, id);
