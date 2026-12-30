@@ -30,7 +30,9 @@ beforeEach(() => {
 });
 
 /** Queues an item of the plugin, with `fields` over a film's, and gives its id. */
-function queued(fields: Partial<Pick<StoredItem, 'plugin' | 'key' | 'title' | 'path' | 'queuedAt'>> = {}): number {
+function queued(
+  fields: Partial<Pick<StoredItem, 'plugin' | 'key' | 'title' | 'path' | 'tags' | 'cover' | 'queuedAt'>> = {}
+): number {
   return insertItem(database, {
     plugin: PLUGIN,
     streams: [STREAM],
@@ -59,6 +61,15 @@ describe('the history of downloads', () => {
       queuedAt: 1000,
     });
     expect(storedItem(database, id + 1)).toBeUndefined();
+  });
+
+  it('keeps the tags and the cover an item was queued with, and reads them back as they were given', () => {
+    const tags = { title: 'Ворон', track: { number: 3, total: 12 }, date: '1845-01-29' };
+    const id = queued({ path: 'Track.mp3', tags, cover: 'https://archive.org/cover.jpg' });
+
+    expect(storedItem(database, id)).toMatchObject({ tags, cover: 'https://archive.org/cover.jpg' });
+    expect(storedItem(database, queued())).not.toHaveProperty('tags');
+    expect(storedItem(database, queued())).not.toHaveProperty('cover');
   });
 
   it('never gives an id twice, that of the last item deleted included', () => {

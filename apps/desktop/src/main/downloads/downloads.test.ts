@@ -396,18 +396,17 @@ describe('createDownloads', () => {
       expect(downloads.counts()).toEqual({ queue: 1, history: 5 });
     });
 
-    it('refuses tags and a cover as not available yet', () => {
+    it('refuses a cover as not available yet', () => {
       const downloads = create();
 
-      for (const fields of [{ tags: { title: 'X' } }, { cover: 'https://archive.org/x.jpg' }]) {
-        expect(refusal(() => downloads.enqueue(PLUGIN, file('x.mp3', fields)))).toMatchObject({
-          name: 'HostError',
-          code: 'internal',
-          message:
-            'ctx.downloads.enqueue was refused: writing tags or a cover into a download is not available in this version of Wissel yet',
-        });
-      }
-
+      expect(
+        refusal(() => downloads.enqueue(PLUGIN, file('x.mp3', { cover: 'https://archive.org/x.jpg' })))
+      ).toMatchObject({
+        name: 'HostError',
+        code: 'internal',
+        message:
+          'ctx.downloads.enqueue was refused: writing a cover into a download is not available in this version of Wissel yet',
+      });
       expect(downloads.counts().queue).toBe(0);
     });
 
@@ -1147,6 +1146,70 @@ describe('createDownloads', () => {
       expect(await historyOnceDone(downloads)).toEqual([
         { path: 'Films/film.mkv', ending: { kind: 'finished', savedPath: 'Films/film.mkv', size: 6 } },
       ]);
+    });
+
+    it('puts the one stream of an item with tags through ffmpeg, which writes them into the result', async () => {
+      const downloads = create();
+      const folder = join(base, 'Wissel', '.partial', '1');
+      const tags = { title: 'Ворон', artist: 'Edgar Allan Poe', track: { number: 3, total: 12 } };
+
+      downloads.enqueue(PLUGIN, file('Album/03 The Raven.mp3', { tags }));
+      await (await callFor('https://archive.org/Album/03 The Raven.mp3')).respond({ pieces: ['mp3'] });
+
+      const assembly = await assemblyOnce();
+
+      expect(assembly.assembly).toEqual({
+        inputs: [join(folder, '0')],
+        output: join(folder, 'result'),
+        container: '.mp3',
+        tags,
+      });
+      expect(await readFile(join(folder, '0'), 'utf8')).toBe('mp3');
+
+      await assembly.finish('a tagged track');
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'Album/03 The Raven.mp3',
+          ending: { kind: 'finished', savedPath: 'Album/03 The Raven.mp3', size: 14 },
+        },
+      ]);
+      expect(await readFile(join(base, 'Wissel', PLUGIN, 'Album', '03 The Raven.mp3'), 'utf8')).toBe('a tagged track');
+    });
+
+    it('looks for ffmpeg before it requests the stream of an item with tags', async () => {
+      ffmpegMissing = true;
+
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('Track.mp3', { tags: { title: 'A track' } }));
+
+      expect(await historyOnceDone(downloads)).toEqual([
+        {
+          path: 'Track.mp3',
+          ending: {
+            kind: 'failed',
+            failure: { kind: 'ffmpeg', reason: 'missing', message: 'ffmpeg is not at /app/ffmpeg' },
+          },
+        },
+      ]);
+      expect(calls).toEqual([]);
+    });
+
+    it('retries an item with the tags it was queued with', async () => {
+      const tags = { title: 'A track', date: '1845' };
+      const downloads = create();
+
+      downloads.enqueue(PLUGIN, file('Track.mp3', { tags }));
+      (await callFor('https://archive.org/Track.mp3')).fail(createHostError({ code: 'network', message: 'broke off' }));
+      await historyOnceDone(downloads);
+      calls.length = 0;
+
+      expect(downloads.retry(1)).toBe('queued');
+
+      await (await callFor('https://archive.org/Track.mp3')).respond();
+
+      expect((await assemblyOnce()).assembly.tags).toEqual(tags);
     });
 
     it('retries an item from the start, downloading every stream again', async () => {

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { Stream } from '@wissel/sdk';
+import type { DownloadTags, Stream } from '@wissel/sdk';
 
 import type { PlaylistProblem } from './playlist';
 
@@ -45,6 +45,10 @@ export interface StoredItem {
   path: string;
   /** The plugin's download folder when the item was queued. */
   folder: string;
+  /** The tags its file is to carry. */
+  tags?: DownloadTags;
+  /** The address of the cover its file is to carry. */
+  cover?: string;
   state: ItemState;
   thumbnail?: ThumbnailType;
   queuedAt: number;
@@ -59,6 +63,8 @@ interface ItemRow {
   streams: string;
   path: string;
   folder: string;
+  tags: string | null;
+  cover: string | null;
   saved_path: string | null;
   size: number | null;
   state: 'queued' | 'finished' | 'failed' | 'cancelled' | 'stopped';
@@ -71,12 +77,12 @@ interface ItemRow {
 /** Keeps a new download item, queued at `queuedAt`, and resolves with its id. */
 export function insertItem(
   database: DatabaseSync,
-  item: Pick<StoredItem, 'plugin' | 'key' | 'title' | 'streams' | 'path' | 'folder' | 'queuedAt'>
+  item: Pick<StoredItem, 'plugin' | 'key' | 'title' | 'streams' | 'path' | 'folder' | 'tags' | 'cover' | 'queuedAt'>
 ): number {
   const { lastInsertRowid } = database
     .prepare(
-      `INSERT INTO downloads (plugin_id, item_key, title, streams, path, folder, state, queued_at)
-       VALUES (:plugin, :key, :title, :streams, :path, :folder, 'queued', :queuedAt)`
+      `INSERT INTO downloads (plugin_id, item_key, title, streams, path, folder, tags, cover, state, queued_at)
+       VALUES (:plugin, :key, :title, :streams, :path, :folder, :tags, :cover, 'queued', :queuedAt)`
     )
     .run({
       plugin: item.plugin,
@@ -85,6 +91,8 @@ export function insertItem(
       streams: JSON.stringify(item.streams),
       path: item.path,
       folder: item.folder,
+      tags: item.tags === undefined ? null : JSON.stringify(item.tags),
+      cover: item.cover ?? null,
       queuedAt: item.queuedAt,
     });
 
@@ -217,6 +225,8 @@ function itemOf(row: ItemRow): StoredItem {
     streams: JSON.parse(row.streams) as Stream[],
     path: row.path,
     folder: row.folder,
+    ...(row.tags !== null && { tags: JSON.parse(row.tags) as DownloadTags }),
+    ...(row.cover !== null && { cover: row.cover }),
     state: stateOf(row),
     ...(row.thumbnail !== null && { thumbnail: row.thumbnail }),
     queuedAt: row.queued_at,

@@ -2,7 +2,7 @@ import { link, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { createHostError, isHostError } from '@wissel/sdk';
-import type { ContainerExtension, DownloadRequest, Stream } from '@wissel/sdk';
+import type { ContainerExtension, DownloadRequest, DownloadTags, Stream } from '@wissel/sdk';
 import { containerExtension, MAX_QUEUED_DOWNLOADS, sitesAllow } from '@wissel/sdk/schemas';
 
 import type { Plugins } from '../plugins';
@@ -126,8 +126,8 @@ export type DownloadsPart = 'queue' | 'transfers' | 'history' | 'retryable';
 export interface Downloads {
   /**
    * Queues `request`, a download request of the plugin `plugin` that parsed (`ctx.downloads.enqueue`), without waiting
-   * for the download. Throws a `HostError`: `internal` for tags or a cover, not available yet; `forbidden` for a stream
-   * outside the plugin's sites; `too-large` while the queue holds the most items of the plugin it holds.
+   * for the download. Throws a `HostError`: `internal` for a cover, not available yet; `forbidden` for a stream outside
+   * the plugin's sites; `too-large` while the queue holds the most items of the plugin it holds.
    */
   enqueue(plugin: string, request: DownloadRequest): void;
   /** Those of `keys` that name an item of the plugin `plugin` that finished, in their order. */
@@ -214,6 +214,7 @@ interface Entry {
   streams: Stream[];
   path: string;
   folder: string;
+  tags?: DownloadTags;
   thumbnail: boolean;
   /** The download of the item, while it runs. */
   transfer?: Running;
@@ -251,16 +252,16 @@ interface Running {
  * Keeps the host's download queue in `database`, one for every plugin, and downloads its items, three at a time in the
  * order they were queued, each as a stream of its plugin's session written to a partial file and saved in the plugin's
  * download folder (`createDownloadFolders`). The streams of an item of several are downloaded one after another, each
- * to a file of its own in the item's partial folder, and put together with ffmpeg in the container its path names;
- * ffmpeg is looked for before the first of them. The segments of an HLS stream are joined into its file
- * (`fetchSegments`), and the playlists of an item are all read, and every address they name checked against its
- * plugin's sites, before its first segment. The progress of an item lives in memory alone; the database learns
- * when an item is queued and how it ended. An item stops once its plugin may no longer run, or once its plugin's sites
- * no longer take an address it is still to download from; reading the plugin again or updating it does not stop it
- * otherwise. Items an earlier run of the app left not over are stopped as quit, and their partial files deleted, when
- * it starts. The thumbnails of the items are fetched two at a time, in the order the items were queued, and each
- * address of a plugin once for the app's run unless it could not be had: the items after the first that name it get
- * the first one's file as a hard link.
+ * to a file of its own in the item's partial folder, and put together with ffmpeg in the container its path names, as
+ * is the one stream of an item with tags, which ffmpeg writes into the result; ffmpeg is looked for before the first of
+ * them. The segments of an HLS stream are joined into its file (`fetchSegments`), and the playlists of an item are all
+ * read, and every address they name checked against its plugin's sites, before its first segment. The progress of an
+ * item lives in memory alone; the database learns when an item is queued and how it ended. An item stops once its
+ * plugin may no longer run, or once its plugin's sites no longer take an address it is still to download from; reading
+ * the plugin again or updating it does not stop it otherwise. Items an earlier run of the app left not over are stopped
+ * as quit, and their partial files deleted, when it starts. The thumbnails of the items are fetched two at a time, in
+ * the order the items were queued, and each address of a plugin once for the app's run unless it could not be had: the
+ * items after the first that name it get the first one's file as a hard link.
  */
 export function createDownloads({
   database,
@@ -487,7 +488,7 @@ export function createDownloads({
 
   /** Downloads the streams of `entry` and saves what they make, and resolves with how the item ended. */
   function download(entry: Entry, transfer: Running): Promise<Ending> {
-    return putTogether(entry.streams) ? downloadTogether(entry, transfer) : downloadFile(entry, transfer);
+    return putTogether(entry) ? downloadTogether(entry, transfer) : downloadFile(entry, transfer);
   }
 
   /**
@@ -586,6 +587,7 @@ export function createDownloads({
           output: result,
           container: containerExtension(entry.path) as ContainerExtension,
           ...(durations.length > 0 && { duration: Math.max(...durations) }),
+          ...(entry.tags && { tags: entry.tags }),
         },
         signal,
         (fraction) => {
@@ -786,11 +788,11 @@ export function createDownloads({
 
   return {
     enqueue(plugin, request) {
-      if (request.tags !== undefined || request.cover !== undefined) {
+      if (request.cover !== undefined) {
         throw createHostError({
           code: 'internal',
           message:
-            'ctx.downloads.enqueue was refused: writing tags or a cover into a download is not available in this version of Wissel yet',
+            'ctx.downloads.enqueue was refused: writing a cover into a download is not available in this version of Wissel yet',
         });
       }
 
@@ -819,6 +821,7 @@ export function createDownloads({
         streams: request.streams,
         path: request.path,
         folder,
+        tags: request.tags,
         queuedAt: Date.now(),
       });
 
@@ -829,6 +832,7 @@ export function createDownloads({
         streams: request.streams,
         path: request.path,
         folder,
+        ...(request.tags !== undefined && { tags: request.tags }),
         thumbnail: false,
       });
       notify('queue');
@@ -1022,11 +1026,11 @@ function endingOf(error: unknown, signal: AbortSignal): Ending {
 }
 
 /**
- * Whether the streams `streams` are put together in one file, rather than saved as the one stream comes: several
- * streams, or an HLS stream.
+ * Whether the streams of `entry` are put together in one file with ffmpeg, rather than saved as the one stream comes:
+ * several streams, an HLS stream, or one with tags to write.
  */
-function putTogether(streams: readonly Stream[]): boolean {
-  return streams.length > 1 || streams.some((requested) => requested.kind === 'hls');
+function putTogether({ streams, tags }: Entry): boolean {
+  return streams.length > 1 || streams.some((requested) => requested.kind === 'hls') || tags !== undefined;
 }
 
 /**
@@ -1089,6 +1093,7 @@ function entryOf(item: StoredItem): Entry {
     streams: item.streams,
     path: item.path,
     folder: item.folder,
+    ...(item.tags !== undefined && { tags: item.tags }),
     thumbnail: item.thumbnail !== undefined,
   };
 }
