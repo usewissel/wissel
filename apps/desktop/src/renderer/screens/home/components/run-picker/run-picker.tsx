@@ -10,7 +10,7 @@ import { client, failureMessage } from '../../../../ipc/client';
 import classes from './run-picker.module.css';
 
 interface RunPickerProps {
-  picker: OpenPicker;
+  picker: Extract<OpenPicker, { kind: 'one' }>;
   /** The name of the plugin that asks. */
   name: string;
 }

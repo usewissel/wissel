@@ -111,6 +111,7 @@ if (!app.requestSingleInstanceLock()) {
         handlers: {
           'http.request': (request, { plugin, signal }) => sessions.request(plugin, request, signal),
           'ui.choose': (request, run) => picker.choose(request, run),
+          'ui.chooseMany': (request, run) => picker.chooseMany(request, run),
           'downloads.enqueue': (request, { plugin }) =>
             Promise.resolve().then(() => downloads.enqueue(plugin, request)),
           'downloads.downloaded': (keys, { plugin }) =>

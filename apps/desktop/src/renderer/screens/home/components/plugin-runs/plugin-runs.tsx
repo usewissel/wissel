@@ -158,7 +158,7 @@ function RunRequest({ picker, signIn, name }: RunRequestProps) {
     return <RunSignIn key={signIn.token} request={signIn} name={name} />;
   }
 
-  return picker ? <RunPicker key={picker.token} picker={picker} name={name} /> : null;
+  return picker?.kind === 'one' ? <RunPicker key={picker.token} picker={picker} name={name} /> : null;
 }
 
 /** What the plugin of a failed run threw, its name and its message. */
