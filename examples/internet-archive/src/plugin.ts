@@ -1,5 +1,5 @@
 import { definePlugin, isHostError } from '@wissel/sdk';
-import type { Context, HttpResponse, SettingsValuesOf } from '@wissel/sdk';
+import type { Context, HttpResponse, KeyState, SettingsValuesOf } from '@wissel/sdk';
 
 import { clip, fileOptions, formatOptions, MAX_OPTIONS } from './formats';
 import type { FormatOption, KeyedFile } from './formats';
@@ -12,7 +12,7 @@ import { fileTags, itemCover, takesTags } from './tags';
 
 type Settings = SettingsValuesOf<typeof settings>;
 
-/** The most keys the history is asked about at once. */
+/** The most keys the host is asked about at once. */
 const MAX_KEYS = 1000;
 
 /** The most characters of an item's title the picker's title takes, which holds at most 300 with its own words. */
@@ -27,7 +27,7 @@ const MAX_ITEM_TITLE = 300;
  * which format to save in the picker, under a question of the item's kind, such as `format-audio`, so that a format
  * remembered for one album answers for the next. It then asks which files of the format to save, as `filesToSave`
  * does, and queues them in a folder named after the item, as its settings say, and writes the item's metadata beside
- * them in a JSON file named after its identifier, as they say too, even when the user checks no file. Into the MP3 and
+ * them in a JSON file named after its identifier, as they say too, even when no file is queued. Into the MP3 and
  * MPEG-4 audio files it has the host write the tags the metadata tell and the item's cover, unless its settings say not
  * to.
  */
@@ -52,10 +52,10 @@ export default definePlugin<Settings>({
     const files = await Promise.all(
       item.files.map(async (file) => ({ ...file, key: await fileKey(identifier, file.name) }))
     );
-    const downloaded = await downloadedOf(files, ctx);
+    const states = await statesOf(files, ctx);
     const choice = await ctx.ui.choose({
       title: ctx.text('picker.title', { title: clip(item.title, MAX_PICKER_TITLE) }),
-      options: formatOptions(files, downloaded, ctx),
+      options: formatOptions(files, states, ctx),
       rememberAs: `format-${item.mediatype.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'other'}`.slice(0, 64),
     });
 
@@ -63,20 +63,22 @@ export default definePlugin<Settings>({
       return;
     }
 
-    const chosen = await filesToSave(choice, downloaded, ctx);
+    const saving = await filesToSave(choice, states, ctx);
 
-    if (!chosen) {
+    if (!saving) {
       return;
     }
 
     const { itemFolder, metadata, tags } = await ctx.settings.get();
     const folder = itemFolder ? item.title : undefined;
 
-    await queue(item, chosen, { folder, tagged: tags }, ctx);
+    await queue(item, saving.files, { folder, tagged: tags }, ctx);
 
     if (metadata) {
       await ctx.files.write(filePath(folder, `${identifier}.json`), `${JSON.stringify(item.metadata, null, 2)}\n`);
     }
+
+    return saving.summary;
   },
 });
 
@@ -127,44 +129,62 @@ async function metadataOf(identifier: string, ctx: Context<Settings>): Promise<H
   }
 }
 
-/** The keys of `files` the history holds as downloaded, asked about as many at once as it takes. */
-async function downloadedOf(files: readonly KeyedFile[], ctx: Context<Settings>): Promise<Set<string>> {
+/** What the host knows of the keys of `files`, by key, asked about as many at once as it takes. */
+async function statesOf(files: readonly KeyedFile[], ctx: Context<Settings>): Promise<Map<string, KeyState>> {
   const keys = files.map((file) => file.key);
-  const downloaded = new Set<string>();
+  const states = new Map<string, KeyState>();
 
   for (let start = 0; start < keys.length; start += MAX_KEYS) {
-    for (const key of await ctx.downloads.downloaded(keys.slice(start, start + MAX_KEYS))) {
-      downloaded.add(key);
+    for (const state of await ctx.downloads.states(keys.slice(start, start + MAX_KEYS))) {
+      states.set(state.key, state);
     }
   }
 
-  return downloaded;
+  return states;
+}
+
+/** The files to queue, and the summary the run ends with when there are none to offer. */
+interface Saving {
+  files: KeyedFile[];
+  summary?: string;
 }
 
 /**
- * The files of the format `format` to queue, as the user checks them in the picker of files, with no question to
- * remember the answer under; `null` if the user closes it. Checked at first are the files the history does not hold,
- * `downloaded` being the keys it holds, or all of them when it holds every one. A format of one file, or of more than
- * the picker takes, is not asked about: its files are queued as they would be checked at first.
+ * The files of the format `format` to queue, as `states` tell where their keys stand, or `null` if the user closes the
+ * picker of files. A file in the queue is neither offered nor queued again. Checked at first are the files neither
+ * downloaded before nor in the queue; when there are none, all the others, to be downloaded again, as long as no file
+ * of the format is in the queue; and when some are, there is nothing to offer: no file is queued, and the run ends with
+ * a summary that says so. The picker of files, under no question to remember, offers the files not in the queue and
+ * tells in its title how many are; a format of one file, or of more than the picker takes, is not asked about, and its
+ * files checked at first are queued.
  */
 async function filesToSave(
   format: FormatOption,
-  downloaded: ReadonlySet<string>,
+  states: ReadonlyMap<string, KeyState>,
   ctx: Context<Settings>
-): Promise<KeyedFile[] | null> {
-  const missing = format.files.filter((file) => !downloaded.has(file.key));
-  const preferred = missing.length > 0 ? missing : format.files;
+): Promise<Saving | null> {
+  const offered = format.files.filter((file) => states.get(file.key)?.queued !== true);
+  const queued = format.files.length - offered.length;
+  const free = offered.filter((file) => states.get(file.key)?.downloaded !== true);
+  const checked = free.length > 0 || queued > 0 ? free : offered;
 
-  if (format.files.length === 1 || format.files.length > MAX_OPTIONS) {
-    return preferred;
+  if (checked.length === 0) {
+    return { files: [], summary: ctx.text('summary.nothingToQueue', { format: format.label }) };
   }
 
-  const checked = await ctx.ui.chooseMany({
-    title: ctx.text('picker.filesTitle', { format: format.label }),
-    options: fileOptions(format.files, new Set(preferred.map((file) => file.key)), downloaded, ctx),
+  if (format.files.length === 1 || format.files.length > MAX_OPTIONS) {
+    return { files: checked };
+  }
+
+  const chosen = await ctx.ui.chooseMany({
+    title:
+      queued > 0
+        ? ctx.text('picker.filesTitleQueued', { format: format.label, queued })
+        : ctx.text('picker.filesTitle', { format: format.label }),
+    options: fileOptions(offered, new Set(checked.map((file) => file.key)), states, ctx),
   });
 
-  return checked && checked.map((option) => option.file);
+  return chosen && { files: chosen.map((option) => option.file) };
 }
 
 /**

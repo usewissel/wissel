@@ -1,4 +1,4 @@
-import type { Context } from '@wissel/sdk';
+import type { Context, KeyState } from '@wissel/sdk';
 
 import type { ItemFile } from './item';
 
@@ -36,12 +36,12 @@ const MAX_DETAILS = 500;
  * The options the picker offers for `files`, one for each format, in the order the item first lists them, those with
  * a file the item's uploader gave first. An option's id is its format's, in lower case with every run of other
  * characters than letters and digits as one `-`, the same from one item to the next; its details tell the name of its
- * file if it has one and how many it has otherwise, and how many of them the history holds, `downloaded` being the keys
- * it holds of `files`; its size is the sum of its files'.
+ * file if it has one and how many it has otherwise, and how many of them were downloaded before and how many are in the
+ * queue, as `states` tell of their keys; its size is the sum of its files'.
  */
 export function formatOptions(
   files: readonly KeyedFile[],
-  downloaded: ReadonlySet<string>,
+  states: ReadonlyMap<string, KeyState>,
   ctx: Pick<Context, 'text'>
 ): FormatOption[] {
   const formats = new Map<string, KeyedFile[]>();
@@ -56,7 +56,7 @@ export function formatOptions(
     option: {
       id: uniqueId(format, ids),
       label: clip(format, MAX_LABEL),
-      details: clip(details(grouped, downloaded, ctx), MAX_DETAILS),
+      details: clip(details(grouped, states, ctx), MAX_DETAILS),
       size: grouped.reduce((sum, file) => sum + file.size, 0),
       files: grouped,
     },
@@ -70,20 +70,20 @@ export function formatOptions(
 
 /**
  * The options the picker of files offers for `files`, in the order given: each under its key, named by its title, or
- * else by its name without its folders, its details telling its name when the label does not, and whether the history
- * holds it, `downloaded` being the keys it holds; checked at first if its key is one of `checked`.
+ * else by its name without its folders, its details telling its name when the label does not, and whether it was
+ * downloaded before, as `states` tell of its key; checked at first if its key is one of `checked`.
  */
 export function fileOptions(
   files: readonly KeyedFile[],
   checked: ReadonlySet<string>,
-  downloaded: ReadonlySet<string>,
+  states: ReadonlyMap<string, KeyState>,
   ctx: Pick<Context, 'text'>
 ): FileOption[] {
   return files.map((file) => {
     const label = file.title ?? file.name.split('/').at(-1) ?? file.name;
     const notes = [
       ...(label === file.name ? [] : [file.name]),
-      ...(downloaded.has(file.key) ? [ctx.text('options.downloadedBefore')] : []),
+      ...(states.get(file.key)?.downloaded === true ? [ctx.text('options.downloadedBefore')] : []),
     ];
 
     return {
@@ -97,19 +97,28 @@ export function fileOptions(
   });
 }
 
-function details(files: readonly KeyedFile[], downloaded: ReadonlySet<string>, ctx: Pick<Context, 'text'>): string {
+function details(
+  files: readonly KeyedFile[],
+  states: ReadonlyMap<string, KeyState>,
+  ctx: Pick<Context, 'text'>
+): string {
   const count = files.length;
-  const done = files.filter((file) => downloaded.has(file.key)).length;
+  const done = files.filter((file) => states.get(file.key)?.downloaded === true).length;
+  const queued = files.filter((file) => states.get(file.key)?.queued === true).length;
 
   if (count === 1) {
-    const name = files[0].name.split('/').at(-1) ?? files[0].name;
-
-    return done === 0 ? name : `${name} · ${ctx.text('options.downloadedBefore')}`;
+    return [
+      files[0].name.split('/').at(-1) ?? files[0].name,
+      ...(done > 0 ? [ctx.text('options.downloadedBefore')] : []),
+      ...(queued > 0 ? [ctx.text('options.inQueue')] : []),
+    ].join(' · ');
   }
 
-  const counted = ctx.text('options.files', { count });
-
-  return done === 0 ? counted : `${counted} · ${ctx.text('options.downloaded', { downloaded: done, count })}`;
+  return [
+    ctx.text('options.files', { count }),
+    ...(done > 0 ? [ctx.text('options.downloaded', { downloaded: done, count })] : []),
+    ...(queued > 0 ? [ctx.text('options.queued', { queued, count })] : []),
+  ].join(' · ');
 }
 
 /**
