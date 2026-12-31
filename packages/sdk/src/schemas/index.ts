@@ -32,7 +32,15 @@ export {
   storageKeySchema,
   storageValueSchema,
 } from './context/storage.js';
-export { choiceOptionSchema, chooseRequestSchema, chooseResultSchema, signInPageSchema } from './context/ui.js';
+export {
+  choiceOptionSchema,
+  chooseManyOptionSchema,
+  chooseManyRequestSchema,
+  chooseManyResultSchema,
+  chooseRequestSchema,
+  chooseResultSchema,
+  signInPageSchema,
+} from './context/ui.js';
 export { isPublicAddress } from '../rules/addresses.js';
 export { relativePathProblem } from '../rules/paths.js';
 export { signInPage } from '../rules/sign-in.js';

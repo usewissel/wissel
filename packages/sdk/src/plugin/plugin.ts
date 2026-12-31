@@ -2,7 +2,12 @@ import type { DownloadRequest, KeyState } from '../schemas/context/downloads.js'
 import type { HttpRequest } from '../schemas/context/http.js';
 import type { Progress } from '../schemas/context/progress.js';
 import type { JsonValue } from '../schemas/context/storage.js';
-import type { ChoiceOption, ChooseRequestData } from '../schemas/context/ui.js';
+import type {
+  ChoiceOption,
+  ChooseManyOption,
+  ChooseManyRequestData,
+  ChooseRequestData,
+} from '../schemas/context/ui.js';
 import type { SettingsValues } from '../schemas/manifest/settings.js';
 
 import type { HttpResponse } from './http-response.js';
@@ -15,6 +20,16 @@ export type SettingsOf<S> = Record<keyof S, SettingValue>;
 
 /** What a plugin asks the user to choose from. Its options may carry fields of the plugin's own beside the shown ones. */
 export type ChooseRequest<O extends ChoiceOption = ChoiceOption> = Omit<ChooseRequestData, 'options'> & {
+  options: readonly O[];
+};
+
+/**
+ * What a plugin asks the user to check any of. Its options may carry fields of the plugin's own beside the shown ones.
+ */
+export type ChooseManyRequest<O extends ChooseManyOption = ChooseManyOption> = Omit<
+  ChooseManyRequestData,
+  'options'
+> & {
   options: readonly O[];
 };
 
@@ -35,6 +50,13 @@ export interface UiCapability {
    * question and the answer is among the options.
    */
   choose<O extends ChoiceOption>(request: ChooseRequest<O>): Promise<O | null>;
+
+  /**
+   * Shows the picker with a box to check at each option, those marked `checked` checked at first; resolves with the
+   * options the user checked, the very objects the plugin passed, in the order of the options, with none when the user
+   * confirms none, or with `null` if the user dismissed the picker. The host never remembers the answer.
+   */
+  chooseMany<O extends ChooseManyOption>(request: ChooseManyRequest<O>): Promise<O[] | null>;
 
   /**
    * Asks the user to sign in on `page`, one of the sign-in pages the manifest declares, or on the first of them; the

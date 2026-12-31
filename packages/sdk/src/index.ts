@@ -1,4 +1,4 @@
-export { toChooseRequestData } from './plugin/choose-request.js';
+export { toChooseManyRequestData, toChooseRequestData } from './plugin/choose-request.js';
 export { createHostError, isHostError, isHostErrorCode } from './plugin/host-error.js';
 export type { HostError, HostErrorCode, HostErrorData, HostErrorIssue } from './plugin/host-error.js';
 export { toHttpResponse } from './plugin/http-response.js';
@@ -10,6 +10,7 @@ export { definePlugin } from './plugin/plugin.js';
 export { defineSettings } from './plugin/settings.js';
 export type { SettingDefinition, SettingsDefinition, SettingsValuesOf, SettingText } from './plugin/settings.js';
 export type {
+  ChooseManyRequest,
   ChooseRequest,
   Context,
   DownloadsCapability,
@@ -33,4 +34,4 @@ export type { Manifest, ManifestInput } from './schemas/manifest/manifest.js';
 export type { Progress } from './schemas/context/progress.js';
 export type { Setting, SettingsValues } from './schemas/manifest/settings.js';
 export type { JsonValue } from './schemas/context/storage.js';
-export type { ChoiceOption } from './schemas/context/ui.js';
+export type { ChoiceOption, ChooseManyOption } from './schemas/context/ui.js';

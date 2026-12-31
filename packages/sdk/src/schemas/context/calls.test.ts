@@ -28,6 +28,15 @@ describe('parseContextCall', () => {
     });
   });
 
+  it('refuses a question to remember in a choice of several as invalid', () => {
+    expect(
+      parseContextCall('ui.chooseMany', { options: [{ id: 'a', label: 'A' }], rememberAs: 'quality' })
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'invalid', message: expect.stringMatching(/^ctx\.ui\.chooseMany was refused:\n.*rememberAs/s) },
+    });
+  });
+
   it('refuses the arguments of a call of several arguments by the name of each', () => {
     expect(parseContextCall('storage.set', { key: '', value: new Date(0) })).toMatchObject({
       ok: false,
