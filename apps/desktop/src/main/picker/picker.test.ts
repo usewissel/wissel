@@ -24,6 +24,22 @@ const request = {
   rememberAs: 'quality',
 };
 
+const playlists = {
+  title: 'Playlists',
+  options: [
+    {
+      id: 'road',
+      label: 'Road',
+      details: 'Tracks: 31',
+      size: 250_000_000,
+      thumbnail: 'https://archive.org/road.png',
+      checked: true,
+    },
+    { id: 'calm', label: 'Calm', checked: false },
+    { id: 'old', label: 'Old' },
+  ],
+};
+
 const IMAGE: PickerImage = { bytes: new Uint8Array([1, 2, 3]), type: 'image/png' };
 
 interface Fetch {
@@ -95,6 +111,7 @@ describe('createPicker', () => {
 
     expect(picker.open()).toEqual([
       {
+        kind: 'one',
         token: expect.any(String),
         plugin: ARCHIVE,
         title: 'A film',
@@ -153,7 +170,7 @@ describe('createPicker', () => {
     void picker.choose({ ...request, rememberAs: 'format' }, runOf(ARCHIVE));
     void picker.choose({ title: request.title, options: request.options }, runOf(ARCHIVE));
 
-    expect(picker.open().map(({ plugin, remembered }) => ({ plugin, remembered }))).toEqual([
+    expect(picker.open()).toMatchObject([
       { plugin: GALLERY, remembered: false },
       { plugin: ARCHIVE, remembered: false },
       { plugin: ARCHIVE, remembered: false },
@@ -247,6 +264,122 @@ describe('createPicker', () => {
       { plugin: GALLERY, title: 'Second' },
       { plugin: ARCHIVE, title: 'Third' },
     ]);
+  });
+
+  describe('a picker of several', () => {
+    it('opens with what the interface shows, and resolves with the options checked, in the order of the options', async () => {
+      const { picker, attentions } = setUp();
+      const choice = picker.chooseMany(playlists, runOf(ARCHIVE));
+
+      expect(picker.open()).toEqual([
+        {
+          kind: 'many',
+          token: expect.any(String),
+          plugin: ARCHIVE,
+          title: 'Playlists',
+          options: [
+            { id: 'road', label: 'Road', details: 'Tracks: 31', size: 250_000_000, thumbnail: true, checked: true },
+            { id: 'calm', label: 'Calm', thumbnail: false, checked: false },
+            { id: 'old', label: 'Old', thumbnail: false, checked: false },
+          ],
+        },
+      ]);
+      expect(attentions()).toBe(1);
+
+      picker.answer(picker.open()[0].token, { ids: ['old', 'road'] });
+
+      await expect(choice).resolves.toEqual({ ids: ['road', 'old'] });
+      expect(picker.open()).toEqual([]);
+    });
+
+    it('resolves with no options when the user confirms none, and with null once the user closes it', async () => {
+      const { picker } = setUp();
+      const none = picker.chooseMany(playlists, runOf(ARCHIVE));
+      const closed = picker.chooseMany(playlists, runOf(ARCHIVE));
+      const [first, second] = picker.open();
+
+      picker.answer(first.token, { ids: [] });
+      picker.answer(second.token, null);
+
+      await expect(none).resolves.toEqual({ ids: [] });
+      await expect(closed).resolves.toBeNull();
+    });
+
+    it('leaves what is remembered as it is', async () => {
+      const { picker } = setUp();
+      const choice = picker.choose(request, runOf(ARCHIVE));
+
+      picker.answer(picker.open()[0].token, { id: '1080p', remember: true });
+      await choice;
+
+      const checked = picker.chooseMany({ options: request.options }, runOf(ARCHIVE));
+
+      expect(picker.open()).toHaveLength(1);
+
+      picker.answer(picker.open()[0].token, { ids: ['audio'] });
+
+      await expect(checked).resolves.toEqual({ ids: ['audio'] });
+      expect(picker.remembered()).toEqual([
+        { plugin: ARCHIVE, rememberAs: 'quality', optionId: '1080p', label: '1080p' },
+      ]);
+    });
+
+    it('refuses an answer of the other kind, an option it does not offer, and an option twice, leaving it open', () => {
+      const { picker } = setUp();
+
+      void picker.choose(request, runOf(ARCHIVE));
+      void picker.chooseMany(playlists, runOf(GALLERY));
+
+      const [one, many] = picker.open();
+
+      expect(() => picker.answer(one.token, { ids: ['audio'] })).toThrow(
+        `The picker ${one.token} takes one option, not several`
+      );
+      expect(() => picker.answer(many.token, { id: 'road', remember: false })).toThrow(
+        `The picker ${many.token} takes the options checked, not one`
+      );
+      expect(() => picker.answer(many.token, { ids: ['road', 'nope'] })).toThrow(
+        `The picker ${many.token} offers no option nope`
+      );
+      expect(() => picker.answer(many.token, { ids: ['road', 'old', 'road'] })).toThrow(
+        `The picker ${many.token} was answered with the option road twice`
+      );
+      expect(picker.open()).toHaveLength(2);
+    });
+
+    it("closes once the run's signal is aborted, and opens none for a run already over", async () => {
+      const { picker } = setUp();
+      const run = runOf(ARCHIVE);
+      const choice = picker.chooseMany(playlists, run);
+
+      run.controller.abort();
+
+      await expect(choice).rejects.toMatchObject({ name: 'AbortError' });
+      expect(picker.open()).toEqual([]);
+      await expect(picker.chooseMany(playlists, run)).rejects.toMatchObject({ name: 'AbortError' });
+      expect(picker.open()).toEqual([]);
+    });
+
+    it('waits in the order it was asked for among pickers of one option, and has its thumbnails fetched as they do', () => {
+      const { picker, fetches } = setUp();
+      const archive = runOf(ARCHIVE);
+
+      void picker.choose({ ...request, title: 'First' }, archive);
+      void picker.chooseMany({ ...playlists, title: 'Second' }, archive);
+      void picker.choose({ ...request, title: 'Third' }, archive);
+
+      expect(picker.open().map(({ kind, title }) => ({ kind, title }))).toEqual([
+        { kind: 'one', title: 'First' },
+        { kind: 'many', title: 'Second' },
+        { kind: 'one', title: 'Third' },
+      ]);
+
+      void picker.thumbnail(picker.open()[1].token, 0);
+
+      expect(fetches.map(({ plugin, url }) => ({ plugin, url }))).toEqual([
+        { plugin: ARCHIVE, url: 'https://archive.org/road.png' },
+      ]);
+    });
   });
 
   describe('thumbnails', () => {

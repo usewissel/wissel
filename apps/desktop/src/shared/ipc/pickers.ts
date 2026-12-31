@@ -10,20 +10,35 @@ const shownOptionSchema = z.object({
   thumbnail: z.boolean(),
 });
 
-/**
- * A picker open in the host's interface, as the slice `pickers` of the mirrored state holds it, in the order the plugins
- * asked for them: the plugin that asks, its title and options, whether the user can have the host remember the answer,
- * and whether an answer is remembered though it is not among the options. Its token names it in the answer and in the
- * addresses of its thumbnails.
- */
-export const openPickerSchema = z.object({
+/** An option of an open picker of several, as the interface shows it, with whether it is checked at first. */
+const shownManyOptionSchema = shownOptionSchema.extend({ checked: z.boolean() });
+
+/** What every open picker holds: its token, the plugin that asks, and its title. */
+const pickerSchema = z.object({
   token: z.string(),
   plugin: z.string(),
   title: z.string().optional(),
-  options: z.array(shownOptionSchema),
-  canRemember: z.boolean(),
-  remembered: z.boolean(),
 });
+
+/**
+ * A picker open in the host's interface, as the slice `pickers` of the mirrored state holds it, in the order the plugins
+ * asked for them: the plugin that asks, its title and options, and of a picker of one option, whether the user can
+ * have the host remember the answer, and whether an answer is remembered though it is not among the options; the host
+ * never remembers the answer to a picker of several. Its token names it in the answer and in the addresses of its
+ * thumbnails.
+ */
+export const openPickerSchema = z.discriminatedUnion('kind', [
+  pickerSchema.extend({
+    kind: z.literal('one'),
+    options: z.array(shownOptionSchema),
+    canRemember: z.boolean(),
+    remembered: z.boolean(),
+  }),
+  pickerSchema.extend({
+    kind: z.literal('many'),
+    options: z.array(shownManyOptionSchema),
+  }),
+]);
 
 /**
  * An answer the user asked the picker to remember for a plugin, as the slice `remembered` holds it, in the order they

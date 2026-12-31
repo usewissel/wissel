@@ -227,6 +227,52 @@ describe('createTestContext', () => {
     );
   });
 
+  it("plays the user at the picker of several, and resolves with the plugin's own options in their order, whatever the order of the ids", async () => {
+    const test = createTestContext({ chooseMany: () => ['old', 'road'] });
+    const options = [
+      { id: 'road', label: 'Road', checked: true, tracks: 31 },
+      { id: 'calm', label: 'Calm', checked: true, tracks: 26 },
+      { id: 'old', label: 'Old', tracks: 9 },
+    ];
+    const chosen = await test.ctx.ui.chooseMany({ title: 'Playlists', options });
+
+    expect(chosen).toHaveLength(2);
+    expect(chosen?.[0]).toBe(options[0]);
+    expect(chosen?.[1]).toBe(options[2]);
+    expect(test.manyChoices).toEqual([
+      {
+        title: 'Playlists',
+        options: [
+          { id: 'road', label: 'Road', checked: true },
+          { id: 'calm', label: 'Calm', checked: true },
+          { id: 'old', label: 'Old' },
+        ],
+      },
+    ]);
+    expect(test.choices).toEqual([]);
+  });
+
+  it('resolves with no options when the test confirms none, and with null when it dismisses the picker of several', async () => {
+    const options = [{ id: 'a', label: 'A', checked: true }];
+
+    await expect(createTestContext({ chooseMany: () => [] }).ctx.ui.chooseMany({ options })).resolves.toEqual([]);
+    await expect(createTestContext({ chooseMany: () => null }).ctx.ui.chooseMany({ options })).resolves.toBeNull();
+  });
+
+  it('refuses a checked id that is not one of the options, and one given twice', async () => {
+    const options = [
+      { id: 'a', label: 'A' },
+      { id: 'b', label: 'B' },
+    ];
+
+    await expect(createTestContext({ chooseMany: () => ['a', 'nope'] }).ctx.ui.chooseMany({ options })).rejects.toThrow(
+      'The test chose nope, which is not one of the options'
+    );
+    await expect(
+      createTestContext({ chooseMany: () => ['b', 'a', 'b'] }).ctx.ui.chooseMany({ options })
+    ).rejects.toThrow('The test chose b twice');
+  });
+
   it('asks the user to sign in on the first sign-in page or on the one asked for, and answers as the test has them', async () => {
     const pages = [{ url: 'https://archive.org/account/login' }, { url: 'https://login.archive.org/' }];
     let signedIn = false;
@@ -574,6 +620,18 @@ describe('createTestContext', () => {
       });
     });
 
+    it('a question to remember in a choice of several, as invalid', async () => {
+      const choosing = createTestContext({ chooseMany: () => [] });
+      const request = { options: [{ id: 'a', label: 'A' }], rememberAs: 'quality' };
+
+      await expect(choosing.ctx.ui.chooseMany(request as never)).rejects.toMatchObject({
+        name: 'HostError',
+        code: 'invalid',
+        message: expect.stringMatching(/^ctx\.ui\.chooseMany was refused:\n.*rememberAs/s),
+      });
+      expect(choosing.manyChoices).toEqual([]);
+    });
+
     it('progress out of range, by throwing where the host would drop it', () => {
       expect(() => test.ctx.progress({ fraction: 2 })).toThrow(/^ctx\.progress was refused/);
     });
@@ -603,6 +661,9 @@ describe('createTestContext', () => {
     await expect(test.ctx.http.get('https://a.org/')).rejects.toThrow('the test context was given no http');
     await expect(test.ctx.ui.choose({ options: [{ id: 'a', label: 'A' }] })).rejects.toThrow(
       'the test context was given no choose'
+    );
+    await expect(test.ctx.ui.chooseMany({ options: [{ id: 'a', label: 'A' }] })).rejects.toThrow(
+      'the test context was given no chooseMany'
     );
     await expect(test.ctx.ui.signIn('https://archive.org/account/login')).rejects.toThrow(
       'the test context was given no signIn'

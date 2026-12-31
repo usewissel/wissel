@@ -126,13 +126,19 @@ export const calls = {
    */
   'runs:devtools': { args: pluginIdSchema, result: z.void() },
   /**
-   * Answers the open picker with the option the user chose, remembering it under the picker's question or forgetting
-   * what is remembered there, or closes the picker with `null`. A picker no longer open is let be.
+   * Answers the open picker: a picker of one option with the option the user chose, remembering it under the picker's
+   * question or forgetting what is remembered there, a picker of several with the options the user checked; or closes
+   * the picker with `null`. A picker no longer open is let be.
    */
   'pickers:answer': {
     args: z.strictObject({
       token: z.string(),
-      answer: z.strictObject({ id: z.string(), remember: z.boolean() }).nullable(),
+      answer: z
+        .union([
+          z.strictObject({ id: z.string(), remember: z.boolean() }),
+          z.strictObject({ ids: z.array(z.string()) }),
+        ])
+        .nullable(),
     }),
     result: z.void(),
   },

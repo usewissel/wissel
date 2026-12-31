@@ -1,5 +1,12 @@
-import { createHostError, createText, toChooseRequestData, toHttpResponse } from '@wissel/sdk';
-import type { ChoiceOption, ChooseRequest, Context, HttpRequest } from '@wissel/sdk';
+import { createHostError, createText, toChooseManyRequestData, toChooseRequestData, toHttpResponse } from '@wissel/sdk';
+import type {
+  ChoiceOption,
+  ChooseManyOption,
+  ChooseManyRequest,
+  ChooseRequest,
+  Context,
+  HttpRequest,
+} from '@wissel/sdk';
 import type { ContextCallName, ContextCallResult } from '@wissel/sdk/schemas';
 
 /** Makes the call `name` of the context with `args`, and resolves with the host's answer or rejects with its refusal. */
@@ -55,6 +62,25 @@ export function createContext(
         }
 
         return option;
+      },
+      async chooseMany<O extends ChooseManyOption>(choice: ChooseManyRequest<O>): Promise<O[] | null> {
+        const answer = await call('ui.chooseMany', toChooseManyRequestData(choice));
+
+        if (answer === null) {
+          return null;
+        }
+
+        const ids = new Set(answer.ids);
+        const chosen = choice.options.filter((option) => ids.has(option.id));
+
+        if (chosen.length !== answer.ids.length) {
+          throw createHostError({
+            code: 'internal',
+            message: 'The host checked an option the plugin did not offer, or one twice',
+          });
+        }
+
+        return chosen;
       },
       async signIn(page) {
         await call('ui.signIn', page);

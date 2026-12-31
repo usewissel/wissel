@@ -93,6 +93,47 @@ describe('createContext', () => {
     await expect(choice).rejects.toSatisfy((error) => isHostError(error) && error.code === 'internal');
   });
 
+  it("shows the picker of several only its own fields, and resolves with the plugin's own options in their order, none, or null", async () => {
+    const options = [
+      { id: 'road', label: 'Road', checked: true, playlist: 7 },
+      { id: 'calm', label: 'Calm', playlist: 8 },
+      { id: 'old', label: 'Old', checked: false, playlist: 9 },
+    ];
+    const chosen = contextAnswering(() => ({ ids: ['road', 'old'] }));
+    const none = contextAnswering(() => ({ ids: [] }));
+    const dismissed = contextAnswering(() => null);
+    const checked = await chosen.ctx.ui.chooseMany({ title: 'Playlists', options });
+
+    expect(checked).toHaveLength(2);
+    expect(checked?.[0]).toBe(options[0]);
+    expect(checked?.[1]).toBe(options[2]);
+    await expect(none.ctx.ui.chooseMany({ options })).resolves.toEqual([]);
+    await expect(dismissed.ctx.ui.chooseMany({ options })).resolves.toBeNull();
+    expect(chosen.calls).toEqual([
+      {
+        name: 'ui.chooseMany',
+        args: {
+          title: 'Playlists',
+          options: [
+            { id: 'road', label: 'Road', checked: true },
+            { id: 'calm', label: 'Calm' },
+            { id: 'old', label: 'Old', checked: false },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it.each([[['road', 'webm']], [['road', 'road']]])(
+    'fails as the host failing when the host checks %j, an option the plugin did not offer or one twice',
+    async (ids) => {
+      const { ctx } = contextAnswering(() => ({ ids }));
+      const choice = ctx.ui.chooseMany({ options: [{ id: 'road', label: 'Road' }] });
+
+      await expect(choice).rejects.toSatisfy((error) => isHostError(error) && error.code === 'internal');
+    }
+  );
+
   it('passes the arguments of every other call, several of them by name', async () => {
     const answers: Record<string, unknown> = {
       'downloads.downloaded': ['a'],

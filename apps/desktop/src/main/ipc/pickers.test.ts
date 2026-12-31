@@ -14,6 +14,7 @@ const ID = 'example.archive';
 const TOKEN = '5f0c2a9e-7d1b-4c3a-9e8f-0a1b2c3d4e5f';
 
 const picker: OpenPicker = {
+  kind: 'one',
   token: TOKEN,
   plugin: ID,
   title: 'A film',
@@ -87,14 +88,18 @@ function setUp() {
 }
 
 describe('handlePickerCalls', () => {
-  it("passes on the user's answer to a picker, and the closing of one", () => {
+  it("passes on the user's answer to a picker, of one option or of several, and the closing of one", () => {
     const { service, invoke } = setUp();
 
     invoke('pickers:answer', { token: TOKEN, answer: { id: '1080p', remember: true } });
+    invoke('pickers:answer', { token: TOKEN, answer: { ids: ['1080p', 'audio'] } });
+    invoke('pickers:answer', { token: TOKEN, answer: { ids: [] } });
     invoke('pickers:answer', { token: TOKEN, answer: null });
 
     expect(service.answer.mock.calls).toEqual([
       [TOKEN, { id: '1080p', remember: true }],
+      [TOKEN, { ids: ['1080p', 'audio'] }],
+      [TOKEN, { ids: [] }],
       [TOKEN, null],
     ]);
   });
@@ -109,7 +114,14 @@ describe('handlePickerCalls', () => {
 
   it.each([
     ['an answer without whether to remember it', { token: TOKEN, answer: { id: '1080p' } }],
-    ['an answer of several options', { token: TOKEN, answer: { ids: ['1080p', 'audio'], remember: false } }],
+    [
+      'an answer of several options with whether to remember it',
+      { token: TOKEN, answer: { ids: ['1080p'], remember: false } },
+    ],
+    [
+      'an answer of one option and of several at once',
+      { token: TOKEN, answer: { id: '1080p', remember: false, ids: [] } },
+    ],
     ['no answer at all', { token: TOKEN }],
     ['no token', { answer: null }],
   ])('refuses %s', (_case, args) => {

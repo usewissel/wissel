@@ -11,6 +11,10 @@ type ChooseRequest = ContextCallArgs<'ui.choose'>;
 
 type ChooseResult = ContextCallResult<'ui.choose'>;
 
+type ChooseManyRequest = ContextCallArgs<'ui.chooseMany'>;
+
+type ChooseManyResult = ContextCallResult<'ui.chooseMany'>;
+
 /** An option of an open picker, as the interface shows it: whether it has a thumbnail, never the thumbnail's address. */
 export interface ShownOption {
   id: string;
@@ -20,12 +24,24 @@ export interface ShownOption {
   thumbnail: boolean;
 }
 
-/** A picker open in the host's interface, waiting for the user. */
-export interface OpenPicker {
+/** An option of an open picker of several, as the interface shows it, with whether it is checked at first. */
+export interface ShownManyOption extends ShownOption {
+  checked: boolean;
+}
+
+/** A picker open in the host's interface, waiting for the user: of one option, or of several. */
+export type OpenPicker = OpenOnePicker | OpenManyPicker;
+
+interface OpenPickerBase {
   /** Names the picker in the interface's answer and in the addresses of its thumbnails; never repeats. */
   token: string;
   plugin: string;
   title?: string;
+}
+
+/** A picker of one option (`ctx.ui.choose`). */
+interface OpenOnePicker extends OpenPickerBase {
+  kind: 'one';
   options: ShownOption[];
   /** Whether the user can have the host remember the answer: the request names a question to remember it under. */
   canRemember: boolean;
@@ -33,10 +49,25 @@ export interface OpenPicker {
   remembered: boolean;
 }
 
-/** What the user answered a picker with: the option chosen, and whether to remember it under the picker's question. */
-export interface PickerAnswer {
+/** A picker of several (`ctx.ui.chooseMany`), whose answer the host never remembers. */
+interface OpenManyPicker extends OpenPickerBase {
+  kind: 'many';
+  options: ShownManyOption[];
+}
+
+/**
+ * What the user answered a picker with: of one option, the option chosen, and whether to remember it under the
+ * picker's question; of several, the options checked.
+ */
+export type PickerAnswer = OneAnswer | ManyAnswer;
+
+interface OneAnswer {
   id: string;
   remember: boolean;
+}
+
+interface ManyAnswer {
+  ids: readonly string[];
 }
 
 /** An image the host shows: its bytes and their content type. */
@@ -70,9 +101,17 @@ export interface Picker {
    */
   choose(request: ChooseRequest, run: PickerRun): Promise<ChooseResult>;
   /**
-   * Answers the open picker `token` with `answer`, or closes it with `null`. An answer remembers the option under the
-   * picker's question if it asks to, and forgets what was remembered under it otherwise. A picker no longer open is
-   * let be; an option the picker does not offer, and an answer to remember without a question, are refused.
+   * Asks the user to check any of the options of `request` for the plugin of `run` (`ctx.ui.chooseMany`), and resolves
+   * with the ids of the options checked, in the order of the options, or `null` if the picker is closed. The picker
+   * always opens, since the host remembers no answer to it, and stays open as a picker of one option does.
+   */
+  chooseMany(request: ChooseManyRequest, run: PickerRun): Promise<ChooseManyResult>;
+  /**
+   * Answers the open picker `token` with `answer`, or closes it with `null`. An answer of one option remembers it under
+   * the picker's question if it asks to, and forgets what was remembered under it otherwise; an answer of several gives
+   * the options checked in the order of the picker's options. A picker no longer open is let be; an answer of the other
+   * kind than the picker's, an option the picker does not offer, an option given twice, and an answer to remember
+   * without a question, are refused.
    */
   answer(token: string, answer: PickerAnswer | null): void;
   /** Forgets the answer remembered for the plugin `plugin` under `rememberAs`. */
@@ -93,18 +132,23 @@ export interface PickerOptions {
   attention(): void;
 }
 
-interface Entry {
+/**
+ * What an open picker asks: of one option, with whether an answer to its question is remembered though it is not among
+ * its options, or of several. Its `settle` resolves the request with the user's answer, and stops listening to the
+ * run's signal.
+ */
+type Ask =
+  | { kind: 'one'; request: ChooseRequest; remembered: boolean; settle(result: ChooseResult): void }
+  | { kind: 'many'; request: ChooseManyRequest; settle(result: ChooseManyResult): void };
+
+type Entry = Ask & {
   token: string;
   plugin: string;
-  request: ChooseRequest;
-  remembered: boolean;
   /** Aborted once the picker closes, which stops the fetches of its thumbnails. */
   controller: AbortController;
   /** The thumbnails of the picker, by address. */
   thumbnails: Map<string, Promise<PickerImage | undefined>>;
-  /** Resolves the request with the user's answer, and stops listening to the run's signal. */
-  settle(result: ChooseResult): void;
-}
+};
 
 /**
  * Keeps the pickers open in the host's interface, in the order the plugins asked for them, and the answers the user
@@ -129,10 +173,84 @@ export function createPicker({ database, plugins, image, attention }: PickerOpti
   }
 
   /**
+   * Opens the picker that `ask` makes for the plugin of `run`, given the function that settles it, and resolves with
+   * what it settles with. Once the run's signal is aborted, closes it and rejects with the signal's reason; opens none
+   * for a run already over.
+   */
+  function openPicker<Result>(run: PickerRun, ask: (settle: (result: Result) => void) => Ask): Promise<Result> {
+    const { plugin, signal } = run;
+
+    if (signal.aborted) {
+      return Promise.reject(signal.reason);
+    }
+
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        close(entry);
+        reject(signal.reason);
+      };
+      const entry: Entry = {
+        ...ask((result) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(result);
+        }),
+        token: randomUUID(),
+        plugin,
+        controller: new AbortController(),
+        thumbnails: new Map(),
+      };
+
+      signal.addEventListener('abort', onAbort, { once: true });
+      entries.push(entry);
+      notify();
+      attention();
+    });
+  }
+
+  /**
+   * The result of the picker `entry` of one option answered with `answer`, once the answer is checked: an answer of one
+   * option, which `remember` checks and keeps or forgets.
+   */
+  function answerOne(entry: Extract<Entry, { kind: 'one' }>, answer: PickerAnswer): ChooseResult {
+    if (!('id' in answer)) {
+      throw new Error(`The picker ${entry.token} takes one option, not several`);
+    }
+
+    remember(entry, answer);
+
+    return { id: answer.id };
+  }
+
+  /**
+   * The result of the picker `entry` of several answered with `answer`, once the answer is checked: options the picker
+   * offers, none of them twice, given in the order of the picker's options.
+   */
+  function answerMany({ token, request }: Extract<Entry, { kind: 'many' }>, answer: PickerAnswer): ChooseManyResult {
+    if (!('ids' in answer)) {
+      throw new Error(`The picker ${token} takes the options checked, not one`);
+    }
+
+    const offered = new Set(request.options.map((option) => option.id));
+    const unknown = answer.ids.find((id) => !offered.has(id));
+
+    if (unknown !== undefined) {
+      throw new Error(`The picker ${token} offers no option ${unknown}`);
+    }
+
+    const repeated = answer.ids.find((id, index) => answer.ids.indexOf(id) !== index);
+
+    if (repeated !== undefined) {
+      throw new Error(`The picker ${token} was answered with the option ${repeated} twice`);
+    }
+
+    return { ids: request.options.map((option) => option.id).filter((id) => answer.ids.includes(id)) };
+  }
+
+  /**
    * Keeps or forgets, as `answer` asks, the answer to the question of the picker `entry`, once the answer is checked:
    * its option is one the picker offers, and it asks to be remembered only under a question.
    */
-  function remember({ token, plugin, request }: Entry, answer: PickerAnswer): void {
+  function remember({ token, plugin, request }: Extract<Entry, { kind: 'one' }>, answer: OneAnswer): void {
     const option = request.options.find((candidate) => candidate.id === answer.id);
     const { rememberAs } = request;
 
@@ -157,14 +275,36 @@ export function createPicker({ database, plugins, image, attention }: PickerOpti
 
   return {
     open: () =>
-      entries.map(({ token, plugin, request, remembered }) => ({
-        token,
-        plugin,
-        title: request.title,
-        options: request.options.map(({ thumbnail, ...shown }) => ({ ...shown, thumbnail: thumbnail !== undefined })),
-        canRemember: request.rememberAs !== undefined,
-        remembered,
-      })),
+      entries.map((entry): OpenPicker => {
+        const { token, plugin, request } = entry;
+
+        if (entry.kind === 'one') {
+          return {
+            kind: 'one',
+            token,
+            plugin,
+            title: request.title,
+            options: entry.request.options.map(({ thumbnail, ...shown }) => ({
+              ...shown,
+              thumbnail: thumbnail !== undefined,
+            })),
+            canRemember: entry.request.rememberAs !== undefined,
+            remembered: entry.remembered,
+          };
+        }
+
+        return {
+          kind: 'many',
+          token,
+          plugin,
+          title: request.title,
+          options: entry.request.options.map(({ thumbnail, checked, ...shown }) => ({
+            ...shown,
+            thumbnail: thumbnail !== undefined,
+            checked: checked === true,
+          })),
+        };
+      }),
     remembered: () => listRememberedChoices(database),
     onChange(listener) {
       listeners.add(listener);
@@ -173,41 +313,23 @@ export function createPicker({ database, plugins, image, attention }: PickerOpti
         listeners.delete(listener);
       };
     },
-    choose(request, { plugin, signal }) {
+    choose(request, run) {
       const { rememberAs, options } = request;
-      const remembered = rememberAs === undefined ? undefined : rememberedOption(database, plugin, rememberAs);
+      const remembered = rememberAs === undefined ? undefined : rememberedOption(database, run.plugin, rememberAs);
 
       if (remembered !== undefined && options.some((option) => option.id === remembered)) {
         return Promise.resolve({ id: remembered });
       }
 
-      if (signal.aborted) {
-        return Promise.reject(signal.reason);
-      }
-
-      return new Promise((resolve, reject) => {
-        const onAbort = () => {
-          close(entry);
-          reject(signal.reason);
-        };
-        const entry: Entry = {
-          token: randomUUID(),
-          plugin,
-          request,
-          remembered: remembered !== undefined,
-          controller: new AbortController(),
-          thumbnails: new Map(),
-          settle(result) {
-            signal.removeEventListener('abort', onAbort);
-            resolve(result);
-          },
-        };
-
-        signal.addEventListener('abort', onAbort, { once: true });
-        entries.push(entry);
-        notify();
-        attention();
-      });
+      return openPicker<ChooseResult>(run, (settle) => ({
+        kind: 'one',
+        request,
+        remembered: remembered !== undefined,
+        settle,
+      }));
+    },
+    chooseMany(request, run) {
+      return openPicker<ChooseManyResult>(run, (settle) => ({ kind: 'many', request, settle }));
     },
     answer(token, answer) {
       const entry = entries.find((candidate) => candidate.token === token);
@@ -216,12 +338,17 @@ export function createPicker({ database, plugins, image, attention }: PickerOpti
         return;
       }
 
-      if (answer !== null) {
-        remember(entry, answer);
-      }
+      if (entry.kind === 'one') {
+        const result = answer && answerOne(entry, answer);
 
-      close(entry);
-      entry.settle(answer && { id: answer.id });
+        close(entry);
+        entry.settle(result);
+      } else {
+        const result = answer && answerMany(entry, answer);
+
+        close(entry);
+        entry.settle(result);
+      }
     },
     forget(plugin, rememberAs) {
       deleteRememberedChoice(database, plugin, rememberAs);

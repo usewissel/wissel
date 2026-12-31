@@ -1,8 +1,8 @@
-import { toChooseRequestData } from '../plugin/choose-request.js';
+import { toChooseManyRequestData, toChooseRequestData } from '../plugin/choose-request.js';
 import { createHostError } from '../plugin/host-error.js';
 import { toHttpResponse } from '../plugin/http-response.js';
 import type { HttpResponse } from '../plugin/http-response.js';
-import type { ChooseRequest, Context, SettingsOf } from '../plugin/plugin.js';
+import type { ChooseManyRequest, ChooseRequest, Context, SettingsOf } from '../plugin/plugin.js';
 import { createText } from '../plugin/texts.js';
 import { signInPage } from '../rules/sign-in.js';
 import { sitesAllow } from '../rules/sites.js';
@@ -16,7 +16,12 @@ import type { HttpRequest } from '../schemas/context/http.js';
 import type { Progress } from '../schemas/context/progress.js';
 import { MAX_STORAGE_BYTES, MAX_STORAGE_KEYS, storageEntryBytes } from '../schemas/context/storage.js';
 import type { JsonValue } from '../schemas/context/storage.js';
-import type { ChoiceOption, ChooseRequestData } from '../schemas/context/ui.js';
+import type {
+  ChoiceOption,
+  ChooseManyOption,
+  ChooseManyRequestData,
+  ChooseRequestData,
+} from '../schemas/context/ui.js';
 import { localeFileSchema, localeTagSchema } from '../schemas/manifest/locale.js';
 import type { LocaleFile } from '../schemas/manifest/locale.js';
 import { manifestSchema } from '../schemas/manifest/manifest.js';
@@ -78,6 +83,13 @@ export interface TestContextOptions<S> {
   choose?: (request: ChooseRequestData) => string | null | Promise<string | null>;
 
   /**
+   * Plays the user at the picker of several: the ids of the options to check, in any order, none to confirm none, or
+   * `null` to dismiss it. An id that is not one of the options, and one given twice, fail the test, as the host refuses
+   * such an answer.
+   */
+  chooseMany?: (request: ChooseManyRequestData) => readonly string[] | null | Promise<readonly string[] | null>;
+
+  /**
    * Plays the user asked to sign in on `page`, the sign-in page the host opens: `ctx.ui.signIn` resolves once it does,
    * as once the user closes the sign-in window or declines. A test that has the user sign in changes what its `http`
    * answers from then on.
@@ -104,6 +116,9 @@ export interface TestContext<S extends SettingsOf<S> = SettingsValues> {
 
   /** What the plugin asked the user to choose from, as the picker shows it. */
   readonly choices: ChooseRequestData[];
+
+  /** What the plugin asked the user to check any of, as the picker of several shows it. */
+  readonly manyChoices: ChooseManyRequestData[];
 
   /** The sign-in pages the plugin asked the user to sign in on, in the order it asked. */
   readonly signIns: string[];
@@ -154,6 +169,7 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
   const test: TestContext<S> = {
     requests: [],
     choices: [],
+    manyChoices: [],
     signIns: [],
     downloads: [],
     files: new Map(),
@@ -190,6 +206,22 @@ export function createTestContext<S extends SettingsOf<S> = SettingsValues>(
             const id = await options.choose(shown);
 
             return id === null ? null : findOption(request.options, id);
+          });
+        },
+
+        chooseMany<O extends ChooseManyOption>(request: ChooseManyRequest<O>): Promise<O[] | null> {
+          return asHostCall(signal, async () => {
+            const shown = parse('ui.chooseMany', toChooseManyRequestData(request));
+
+            test.manyChoices.push(shown);
+
+            if (options.chooseMany === undefined) {
+              throw new Error('ctx.ui.chooseMany was called, but the test context was given no chooseMany');
+            }
+
+            const ids = await options.chooseMany(shown);
+
+            return ids === null ? null : findOptions(request.options, ids);
           });
         },
 
@@ -591,6 +623,26 @@ function findOption<O extends ChoiceOption>(options: readonly O[], id: string): 
   }
 
   return option;
+}
+
+/**
+ * The options of `ids`, in the order of `options`, whatever the order of `ids`; throws for an id that is not one of
+ * them, and for one given twice.
+ */
+function findOptions<O extends ChoiceOption>(options: readonly O[], ids: readonly string[]): O[] {
+  const chosen = new Set<string>();
+
+  for (const id of ids) {
+    findOption(options, id);
+
+    if (chosen.has(id)) {
+      throw new Error(`The test chose ${id} twice`);
+    }
+
+    chosen.add(id);
+  }
+
+  return options.filter((option) => chosen.has(option.id));
 }
 
 function toResponseData(response: TestResponse, requestedUrl: string) {
