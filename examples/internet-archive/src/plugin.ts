@@ -1,8 +1,8 @@
 import { definePlugin, isHostError } from '@wissel/sdk';
 import type { Context, HttpResponse, SettingsValuesOf } from '@wissel/sdk';
 
-import { clip, formatOptions } from './formats';
-import type { KeyedFile } from './formats';
+import { clip, fileOptions, formatOptions, MAX_OPTIONS } from './formats';
+import type { FormatOption, KeyedFile } from './formats';
 import { readItem } from './item';
 import type { Item } from './item';
 import { fileKey } from './keys';
@@ -25,10 +25,11 @@ const MAX_ITEM_TITLE = 300;
  * Saves the files of an item of the Internet Archive, by format. It reads the item's metadata, refuses a link to no
  * item, an item out of view, a collection and an item with no file to save, its restricted files left out, and asks
  * which format to save in the picker, under a question of the item's kind, such as `format-audio`, so that a format
- * remembered for one album answers for the next. It queues the files of the format chosen that the history does not
- * hold yet, or all of them again when it holds all, in a folder named after the item, as its settings say, and writes
- * the item's metadata beside them in a JSON file named after its identifier, as they say too. Into the MP3 and MPEG-4
- * audio files it has the host write the tags the metadata tell and the item's cover, unless its settings say not to.
+ * remembered for one album answers for the next. It then asks which files of the format to save, as `filesToSave`
+ * does, and queues them in a folder named after the item, as its settings say, and writes the item's metadata beside
+ * them in a JSON file named after its identifier, as they say too, even when the user checks no file. Into the MP3 and
+ * MPEG-4 audio files it has the host write the tags the metadata tell and the item's cover, unless its settings say not
+ * to.
  */
 export default definePlugin<Settings>({
   async handle(url, ctx) {
@@ -62,11 +63,16 @@ export default definePlugin<Settings>({
       return;
     }
 
+    const chosen = await filesToSave(choice, downloaded, ctx);
+
+    if (!chosen) {
+      return;
+    }
+
     const { itemFolder, metadata, tags } = await ctx.settings.get();
     const folder = itemFolder ? item.title : undefined;
-    const missing = choice.files.filter((file) => !downloaded.has(file.key));
 
-    await queue(item, missing.length > 0 ? missing : choice.files, { folder, tagged: tags }, ctx);
+    await queue(item, chosen, { folder, tagged: tags }, ctx);
 
     if (metadata) {
       await ctx.files.write(filePath(folder, `${identifier}.json`), `${JSON.stringify(item.metadata, null, 2)}\n`);
@@ -133,6 +139,32 @@ async function downloadedOf(files: readonly KeyedFile[], ctx: Context<Settings>)
   }
 
   return downloaded;
+}
+
+/**
+ * The files of the format `format` to queue, as the user checks them in the picker of files, with no question to
+ * remember the answer under; `null` if the user closes it. Checked at first are the files the history does not hold,
+ * `downloaded` being the keys it holds, or all of them when it holds every one. A format of one file, or of more than
+ * the picker takes, is not asked about: its files are queued as they would be checked at first.
+ */
+async function filesToSave(
+  format: FormatOption,
+  downloaded: ReadonlySet<string>,
+  ctx: Context<Settings>
+): Promise<KeyedFile[] | null> {
+  const missing = format.files.filter((file) => !downloaded.has(file.key));
+  const preferred = missing.length > 0 ? missing : format.files;
+
+  if (format.files.length === 1 || format.files.length > MAX_OPTIONS) {
+    return preferred;
+  }
+
+  const checked = await ctx.ui.chooseMany({
+    title: ctx.text('picker.filesTitle', { format: format.label }),
+    options: fileOptions(format.files, new Set(preferred.map((file) => file.key)), downloaded, ctx),
+  });
+
+  return checked && checked.map((option) => option.file);
 }
 
 /**

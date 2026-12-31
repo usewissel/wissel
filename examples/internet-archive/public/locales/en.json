@@ -2,6 +2,7 @@
   "name": "Internet Archive",
   "description": "Saves the files of an item of the Internet Archive, by format, with its metadata beside them",
   "picker.title": "Save from “{title}”",
+  "picker.filesTitle": "Which {format} files to save",
   "options.files": "Files: {count}",
   "options.downloaded": "downloaded before: {downloaded} of {count}",
   "options.downloadedBefore": "downloaded before",

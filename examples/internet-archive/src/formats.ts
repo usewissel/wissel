@@ -16,8 +16,18 @@ export interface FormatOption {
   files: KeyedFile[];
 }
 
+/** A file offered in the picker of files, with the file it stands for. */
+export interface FileOption {
+  id: string;
+  label: string;
+  details?: string;
+  size: number;
+  checked: boolean;
+  file: KeyedFile;
+}
+
 /** The most options the picker takes, and the most characters of an option's id, label and details. */
-const MAX_OPTIONS = 100;
+export const MAX_OPTIONS = 100;
 const MAX_ID = 200;
 const MAX_LABEL = 200;
 const MAX_DETAILS = 500;
@@ -56,6 +66,35 @@ export function formatOptions(
     .sort((a, b) => Number(b.original) - Number(a.original))
     .map(({ option }) => option)
     .slice(0, MAX_OPTIONS);
+}
+
+/**
+ * The options the picker of files offers for `files`, in the order given: each under its key, named by its title, or
+ * else by its name without its folders, its details telling its name when the label does not, and whether the history
+ * holds it, `downloaded` being the keys it holds; checked at first if its key is one of `checked`.
+ */
+export function fileOptions(
+  files: readonly KeyedFile[],
+  checked: ReadonlySet<string>,
+  downloaded: ReadonlySet<string>,
+  ctx: Pick<Context, 'text'>
+): FileOption[] {
+  return files.map((file) => {
+    const label = file.title ?? file.name.split('/').at(-1) ?? file.name;
+    const notes = [
+      ...(label === file.name ? [] : [file.name]),
+      ...(downloaded.has(file.key) ? [ctx.text('options.downloadedBefore')] : []),
+    ];
+
+    return {
+      id: file.key,
+      label: clip(label, MAX_LABEL),
+      ...(notes.length > 0 && { details: clip(notes.join(' · '), MAX_DETAILS) }),
+      size: file.size,
+      checked: checked.has(file.key),
+      file,
+    };
+  });
 }
 
 function details(files: readonly KeyedFile[], downloaded: ReadonlySet<string>, ctx: Pick<Context, 'text'>): string {

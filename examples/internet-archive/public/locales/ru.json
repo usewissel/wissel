@@ -2,6 +2,7 @@
   "name": "Internet Archive",
   "description": "Сохраняет файлы элемента Internet Archive по форматам, а рядом — его метаданные",
   "picker.title": "Сохранить из «{title}»",
+  "picker.filesTitle": "Какие файлы {format} сохранить",
   "options.files": "Файлов: {count}",
   "options.downloaded": "скачано раньше: {downloaded} из {count}",
   "options.downloadedBefore": "скачан раньше",
