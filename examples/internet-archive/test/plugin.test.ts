@@ -42,21 +42,29 @@ function answering(body: string) {
   });
 }
 
-type Options = Pick<TestContextOptions<Settings>, 'choose' | 'downloaded' | 'http' | 'locale' | 'settings'>;
+type Options = Pick<
+  TestContextOptions<Settings>,
+  'choose' | 'chooseMany' | 'downloaded' | 'http' | 'locale' | 'settings' | 'states'
+>;
 
-/** The plugin's run with the link `url` to an item whose metadata are `body`, as `options` say the rest. */
+/**
+ * The plugin's run with the link `url` to an item whose metadata are `body`, as `options` say the rest, and the summary
+ * it ends with; unless they say otherwise, the user closes the picker of formats and confirms the files checked at
+ * first in the picker of files.
+ */
 async function handled(url: string, body: string, options: Options = {}) {
   const test = createTestContext<Settings>({
     manifest: built,
     locales: { en, ru },
     http: answering(body),
     choose: () => null,
+    chooseMany: (request) => request.options.filter((option) => option.checked).map((option) => option.id),
     ...options,
   });
 
-  await plugin.handle(url, test.ctx);
+  const summary = await plugin.handle(url, test.ctx);
 
-  return test;
+  return { ...test, summary };
 }
 
 /** What the plugin's run with the link `url` throws, the metadata it reads being `body`, and what it requested and queued. */
@@ -110,6 +118,123 @@ describe('Internet Archive', () => {
         thumbnail: `https://archive.org/services/img/${FILM}`,
       },
     ]);
+  });
+
+  it('asks nothing more of a format of one file', async () => {
+    const test = await handled(`https://archive.org/details/${FILM}`, recorded(FILM), { choose: () => 'h-264' });
+
+    expect(test.manyChoices).toEqual([]);
+    expect(test.downloads).toHaveLength(1);
+  });
+
+  it('asks which files of the format chosen to save, each checked at first, with no question to remember', async () => {
+    const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), { choose: () => 'vbr-mp3' });
+
+    expect(test.choices[0].rememberAs).toBe('format-audio');
+    expect(test.manyChoices).toEqual([
+      {
+        title: 'Which VBR MP3 files to save',
+        options: [
+          {
+            id: `${ALBUM}/ravenphilosophy_00_poe.mp3`,
+            label: '00 - Foreword',
+            details: 'ravenphilosophy_00_poe.mp3',
+            size: 1875456,
+            checked: true,
+          },
+          {
+            id: `${ALBUM}/ravenphilosophy_01_poe.mp3`,
+            label: '01 - The Philosophy Of Composition',
+            details: 'ravenphilosophy_01_poe.mp3',
+            size: 28749312,
+            checked: true,
+          },
+          {
+            id: `${ALBUM}/ravenphilosophy_02_poe.mp3`,
+            label: '02 - The Raven',
+            details: 'ravenphilosophy_02_poe.mp3',
+            size: 7892480,
+            checked: true,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('queues only the files the user checks, in the order of the item', async () => {
+    const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {
+      choose: () => 'vbr-mp3',
+      chooseMany: () => [`${ALBUM}/ravenphilosophy_02_poe.mp3`, `${ALBUM}/ravenphilosophy_00_poe.mp3`],
+    });
+
+    expect(test.downloads.map(({ key }) => key)).toEqual([
+      `${ALBUM}/ravenphilosophy_00_poe.mp3`,
+      `${ALBUM}/ravenphilosophy_02_poe.mp3`,
+    ]);
+  });
+
+  it("queues no file, and writes the item's metadata, when the user checks none", async () => {
+    const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {
+      choose: () => 'vbr-mp3',
+      chooseMany: () => [],
+    });
+
+    expect(test.downloads).toEqual([]);
+    expect([...test.files.keys()]).toEqual([`The Raven and The Philosophy Of Composition/${ALBUM}.json`]);
+  });
+
+  it('queues nothing, and writes nothing, when the user closes the picker of files', async () => {
+    const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {
+      choose: () => 'vbr-mp3',
+      chooseMany: () => null,
+    });
+
+    expect(test.downloads).toEqual([]);
+    expect(test.files).toEqual(new Map());
+  });
+
+  it('names a file with no title by its name, and tells the folders it is in', async () => {
+    const body = changed(ALBUM, (item) => ({
+      ...item,
+      files: [
+        { name: 'disc 1/one.mp3', format: 'VBR MP3', source: 'derivative', size: '5' },
+        { name: 'two.mp3', format: 'VBR MP3', source: 'derivative', size: '7' },
+      ],
+    }));
+    const test = await handled(`https://archive.org/details/${ALBUM}`, body, { choose: () => 'vbr-mp3' });
+
+    expect(test.manyChoices[0].options).toEqual([
+      { id: `${ALBUM}/disc 1/one.mp3`, label: 'one.mp3', details: 'disc 1/one.mp3', size: 5, checked: true },
+      { id: `${ALBUM}/two.mp3`, label: 'two.mp3', size: 7, checked: true },
+    ]);
+  });
+
+  it('asks which files to save of a format of 100 files, and nothing more of one of 101, queuing those neither downloaded nor in the queue', async () => {
+    const files = Array.from({ length: 101 }, (_, index) => ({
+      name: `track${index}.mp3`,
+      format: 'VBR MP3',
+      source: 'derivative',
+      size: '1',
+    }));
+    const hundred = await handled(
+      `https://archive.org/details/${ALBUM}`,
+      changed(ALBUM, (item) => ({ ...item, files: files.slice(0, 100) })),
+      { choose: () => 'vbr-mp3' }
+    );
+    const more = await handled(
+      `https://archive.org/details/${ALBUM}`,
+      changed(ALBUM, (item) => ({ ...item, files })),
+      {
+        choose: () => 'vbr-mp3',
+        downloaded: [`${ALBUM}/track0.mp3`],
+        states: [{ key: `${ALBUM}/track1.mp3`, queued: true, downloaded: false }],
+      }
+    );
+
+    expect(hundred.manyChoices[0].options).toHaveLength(100);
+    expect(more.manyChoices).toEqual([]);
+    expect(more.downloads).toHaveLength(99);
+    expect(more.downloads[0].key).toBe(`${ALBUM}/track2.mp3`);
   });
 
   it('offers the files of an album by format, and queues every file of the format chosen under its title', async () => {
@@ -200,7 +325,7 @@ describe('Internet Archive', () => {
     }
   });
 
-  it('tells which files of a format were downloaded before, and queues only the others', async () => {
+  it('tells which files of a format were downloaded before, and checks only the others at first', async () => {
     const downloaded = [`${ALBUM}/ravenphilosophy_00_poe.mp3`, `${ALBUM}/ravenphilosophy_01_poe.mp3`];
     const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {
       choose: () => 'vbr-mp3',
@@ -208,17 +333,117 @@ describe('Internet Archive', () => {
     });
 
     expect(test.choices[0].options[4].details).toBe('Files: 3 · downloaded before: 2 of 3');
+    expect(test.manyChoices[0].options.map(({ details, checked }) => ({ details, checked }))).toEqual([
+      { details: 'ravenphilosophy_00_poe.mp3 · downloaded before', checked: false },
+      { details: 'ravenphilosophy_01_poe.mp3 · downloaded before', checked: false },
+      { details: 'ravenphilosophy_02_poe.mp3', checked: true },
+    ]);
     expect(test.downloads.map(({ key }) => key)).toEqual([`${ALBUM}/ravenphilosophy_02_poe.mp3`]);
   });
 
-  it('queues every file of a format again when all of them were downloaded before', async () => {
+  it('checks every file of a format at first when all of them were downloaded before', async () => {
     const downloaded = ['00', '01', '02'].map((track) => `${ALBUM}/ravenphilosophy_${track}_poe.mp3`);
     const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {
       choose: () => 'vbr-mp3',
       downloaded,
     });
 
+    expect(test.manyChoices[0].options.map(({ checked }) => checked)).toEqual([true, true, true]);
     expect(test.downloads.map(({ key }) => key)).toEqual(downloaded);
+  });
+
+  it('offers no file of the format that is in the queue, and tells how many are in its title, so that Select all queues none of them again', async () => {
+    const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {
+      choose: () => 'vbr-mp3',
+      chooseMany: (request) => request.options.map((option) => option.id),
+      states: [{ key: `${ALBUM}/ravenphilosophy_00_poe.mp3`, queued: true, downloaded: false }],
+    });
+
+    expect(test.choices[0].options[4].details).toBe('Files: 3 · in the queue: 1 of 3');
+    expect(test.manyChoices[0].title).toBe('Which VBR MP3 files to save (in the queue already: 1)');
+    expect(test.manyChoices[0].options.map(({ id, checked }) => ({ id, checked }))).toEqual([
+      { id: `${ALBUM}/ravenphilosophy_01_poe.mp3`, checked: true },
+      { id: `${ALBUM}/ravenphilosophy_02_poe.mp3`, checked: true },
+    ]);
+    expect(test.downloads.map(({ key }) => key)).toEqual([
+      `${ALBUM}/ravenphilosophy_01_poe.mp3`,
+      `${ALBUM}/ravenphilosophy_02_poe.mp3`,
+    ]);
+  });
+
+  it.each(['failed', 'cancelled', 'stopped'] as const)(
+    'checks at first a file whose last download %s, as one never downloaded',
+    async (ended) => {
+      const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {
+        choose: () => 'vbr-mp3',
+        downloaded: [`${ALBUM}/ravenphilosophy_01_poe.mp3`, `${ALBUM}/ravenphilosophy_02_poe.mp3`],
+        states: [{ key: `${ALBUM}/ravenphilosophy_00_poe.mp3`, queued: false, downloaded: false, ended }],
+      });
+
+      expect(test.manyChoices[0].options.map(({ details, checked }) => ({ details, checked }))).toEqual([
+        { details: 'ravenphilosophy_00_poe.mp3', checked: true },
+        { details: 'ravenphilosophy_01_poe.mp3 · downloaded before', checked: false },
+        { details: 'ravenphilosophy_02_poe.mp3 · downloaded before', checked: false },
+      ]);
+    }
+  );
+
+  it.each([
+    [
+      'every file of the format is',
+      [0, 1, 2].map((track) => ({
+        key: `${ALBUM}/ravenphilosophy_0${track}_poe.mp3`,
+        queued: true,
+        downloaded: false,
+      })),
+      'Files: 3 · in the queue: 3 of 3',
+    ],
+    [
+      'every file not downloaded before is',
+      [
+        {
+          key: `${ALBUM}/ravenphilosophy_00_poe.mp3`,
+          queued: false,
+          downloaded: true,
+          ended: 'finished' as const,
+        },
+        { key: `${ALBUM}/ravenphilosophy_01_poe.mp3`, queued: true, downloaded: false },
+        { key: `${ALBUM}/ravenphilosophy_02_poe.mp3`, queued: true, downloaded: false },
+      ],
+      'Files: 3 · downloaded before: 1 of 3 · in the queue: 2 of 3',
+    ],
+  ])(
+    "asks nothing more and queues nothing when %s in the queue, ending with a summary and writing the item's metadata",
+    async (_case, states, details) => {
+      const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {
+        choose: () => 'vbr-mp3',
+        states,
+      });
+
+      expect(test.choices[0].options[4].details).toBe(details);
+      expect(test.manyChoices).toEqual([]);
+      expect(test.downloads).toEqual([]);
+      expect([...test.files.keys()]).toEqual([`The Raven and The Philosophy Of Composition/${ALBUM}.json`]);
+      expect(test.summary).toBe('Nothing to queue: every file of VBR MP3 is in the queue or was downloaded');
+    }
+  );
+
+  it('queues no file of a format of one file that is in the queue, and tells so in its details and in the summary', async () => {
+    const test = await handled(`https://archive.org/details/${FILM}`, recorded(FILM), {
+      choose: () => 'h-264',
+      states: [{ key: `${FILM}/AboutBan1935.mp4`, queued: true, downloaded: true, ended: 'finished' }],
+    });
+
+    expect(test.choices[0].options[6].details).toBe('AboutBan1935.mp4 · downloaded before · in the queue');
+    expect(test.downloads).toEqual([]);
+    expect(test.summary).toBe('Nothing to queue: every file of h.264 is in the queue or was downloaded');
+  });
+
+  it('ends a run that queues files with no summary', async () => {
+    const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), { choose: () => 'vbr-mp3' });
+
+    expect(test.downloads).toHaveLength(3);
+    expect(test.summary).toBeUndefined();
   });
 
   it('tells that the one file of a format was downloaded before', async () => {
@@ -244,10 +469,15 @@ describe('Internet Archive', () => {
   });
 
   it('asks in the language of the user', async () => {
-    const [choice] = (await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), { locale: 'ru' })).choices;
+    const test = await handled(`https://archive.org/details/${ALBUM}`, recorded(ALBUM), {
+      locale: 'ru',
+      choose: () => 'vbr-mp3',
+    });
+    const [choice] = test.choices;
 
     expect(choice.title).toBe('Сохранить из «The Raven and The Philosophy Of Composition»');
     expect(choice.options[4].details).toBe('Файлов: 3');
+    expect(test.manyChoices[0].title).toBe('Какие файлы VBR MP3 сохранить');
   });
 
   it.each([
