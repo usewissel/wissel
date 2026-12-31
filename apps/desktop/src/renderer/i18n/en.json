@@ -120,7 +120,16 @@
         "title": "Choose one",
         "remember": "Remember my choice for {{name}}. You can forget it on its card.",
         "close": "Close",
-        "closeLabel": "Close what {{name}} asks without choosing"
+        "closeLabel": "Close what {{name}} asks without choosing",
+        "many": {
+          "title": "Choose any",
+          "all": "Select all",
+          "none": "Select none",
+          "confirm": "Choose {{count}}",
+          "confirmSize": "Choose {{count}} · {{size}}",
+          "confirmAtLeast": "Choose {{count}} · at least {{size}}",
+          "confirmNone": "Choose none"
+        }
       },
       "signIn": {
         "label": "{{name}} asks you to sign in",
